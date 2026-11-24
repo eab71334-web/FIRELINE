@@ -565,6 +565,8 @@ var sb_hp_bg: StyleBoxFlat
 var sb_hp_fill: StyleBoxFlat
 var sb_hp_shine: StyleBoxFlat
 var apps = null
+var traffic = null
+var chase = null
 var police_called := 0.0
 
 var net = null
@@ -722,6 +724,20 @@ func _ready() -> void:
 			apps.set_script(sc)
 			apps.set("g", self)
 			add_child(apps)
+	if ResourceLoader.exists("res://game/traffic.gd"):
+		var tsc = load("res://game/traffic.gd")
+		if tsc != null:
+			traffic = Node.new()
+			traffic.set_script(tsc)
+			traffic.set("g", self)
+			add_child(traffic)
+	if ResourceLoader.exists("res://game/chase.gd"):
+		var csc = load("res://game/chase.gd")
+		if csc != null:
+			chase = Node.new()
+			chase.set_script(csc)
+			chase.set("g", self)
+			add_child(chase)
 	_init_net_menu()
 
 
@@ -3143,6 +3159,9 @@ func _update_cop(c: Cop, delta: float) -> void:
 		var eye := c.position + Vector3(0, 1.0, 0)
 		var aim := tp
 		var direct := d < 70.0 and _los(eye, tgt3 + Vector3(0, 1.0, 0), c.get_rid())
+		if direct and stars >= 2 and in_car:
+			var cvel := Vector2(car.velocity.x, car.velocity.z)
+			aim = tp + cvel * clampf(d / 30.0, 0.0, 1.0) * 0.9
 		if not direct:
 			c.repath -= delta
 			if c.repath <= 0.0:
@@ -3170,7 +3189,7 @@ func _update_cop(c: Cop, delta: float) -> void:
 		else:
 			var turn := clampf(diff, -2.6 * delta, 2.6 * delta) * (1.0 - w) + avoid * 2.4 * delta * w
 			c.rotation.y += turn
-			target_speed = COP_MAX * clampf(dc / 14.0, 0.25, 1.0)
+			target_speed = COP_MAX * (1.0 + 0.1 * float(maxi(stars - 1, 0))) * clampf(dc / 14.0, 0.25, 1.0)
 			if absf(diff) > 0.8:
 				target_speed = minf(target_speed, 12.0)
 			if d < 8.0:
@@ -3210,9 +3229,10 @@ func _update_wanted(delta: float) -> void:
 		evade_t = 0.0
 		return
 	spawn_t -= delta
-	if _active_cops() < stars and spawn_t <= 0.0:
+	var cop_goal := stars + (1 if stars >= 4 else 0)
+	if _active_cops() < cop_goal and cops.size() < 8 and spawn_t <= 0.0:
 		_spawn_cop()
-		spawn_t = 2.5
+		spawn_t = 2.5 if stars < 3 else 1.8
 	var p3 := car.position if in_car else player.position
 	var pp := Vector2(p3.x, p3.z)
 	var near := false
@@ -3222,13 +3242,17 @@ func _update_wanted(delta: float) -> void:
 	for o in officers:
 		if not o.dead and Vector2(o.position.x, o.position.z).distance_to(pp) < 60.0:
 			near = true
+	if chase != null and chase.heli_seen:
+		near = true
 	if near:
 		evade_t = 0.0
 	else:
 		evade_t += delta
-		if evade_t > 18.0:
+		if evade_t > 10.0 + 2.0 * float(stars):
 			stars = maxi(stars - 1, 0)
 			evade_t = 0.0
+			if stars == 0:
+				_toast("WANTED LEVEL LOST", 3.0)
 			for c in cops:
 				c.leave_t = 0.0
 
@@ -3446,6 +3470,14 @@ func _bullet(from: Vector3, dir: Vector3, rng: float, dmg: float, vis_from: Vect
 			_impact(end, normal, true)
 		elif col is Cop:
 			_damage_cop(col as Cop, dmg)
+			_impact(end, normal, false)
+		elif col is Node and (col as Node).has_meta("tcar") and traffic != null:
+			traffic.hit(col, dmg)
+			hit_marker_t = 0.2
+			_impact(end, normal, false)
+		elif col is Node and (col as Node).has_meta("pheli") and chase != null:
+			chase.hit(col, dmg)
+			hit_marker_t = 0.2
 			_impact(end, normal, false)
 		elif col == car:
 			_car_damage(dmg * 0.8)
@@ -5462,6 +5494,8 @@ func _explode(pos: Vector3, radius: float, dmg: float, from_car: bool = false) -
 			_car_damage(dmg * 1.3 * (1.0 - dcar / radius))
 	if radius >= 8.0:
 		fire_spots.append({"p": pos, "t": 10.0, "e": 0.0, "d": 0.0})
+	if traffic != null:
+		traffic.blast(pos, radius, dmg)
 
 
 func _car_damage(amount: float) -> void:
