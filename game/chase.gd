@@ -300,7 +300,7 @@ func _build_heli() -> PHeli:
 	cm.radial_segments = 16
 	h.beam_mesh = MeshInstance3D.new()
 	h.beam_mesh.mesh = cm
-	h.beam_mesh.material_override = g._additive(Color(0.85, 0.92, 1.0, 0.07))
+	h.beam_mesh.material_override = g._additive(Color(0.85, 0.92, 1.0, 0.035))
 	h.beam_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	h.beam_mesh.rotation_degrees = Vector3(90, 0, 0)
 	h.beam_mesh.position = Vector3(0, 0, -20.0)

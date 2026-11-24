@@ -1939,14 +1939,15 @@ func _build_world() -> void:
 	e.adjustment_contrast = 1.10
 	e.adjustment_saturation = 1.14
 	e.glow_enabled = true
-	e.glow_intensity = 0.75
-	e.glow_bloom = 0.08
-	e.glow_hdr_threshold = 0.85
+	e.glow_intensity = 0.45
+	e.glow_bloom = 0.02
+	e.glow_hdr_threshold = 1.1
 	e.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
 	e.ambient_light_energy = 0.6
 	e.fog_enabled = true
 	e.fog_light_color = Color(0.7, 0.8, 0.9)
-	e.fog_density = 0.004
+	e.fog_density = 0.0014
+	e.fog_sky_affect = 0.35
 	env.environment = e
 	world_env = e
 	add_child(env)
@@ -4849,7 +4850,7 @@ func apply_gset() -> void:
 	if world_env != null:
 		world_env.glow_enabled = q >= 1
 	var vp := get_viewport()
-	vp.scaling_3d_scale = [0.6, 0.8, 1.0][q]
+	vp.scaling_3d_scale = [0.75, 1.0, 1.0][q]
 	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_4X][q]
 	if sun_light != null:
 		sun_light.directional_shadow_max_distance = [60.0, 100.0, 140.0][q]
@@ -5710,7 +5711,7 @@ func _update_daynight(delta: float) -> void:
 	sky_mat.ground_horizon_color = hor
 	sky_mat.ground_bottom_color = _dim(hor, 0.5)
 	world_env.fog_light_color = hor
-	world_env.fog_density = lerpf(0.004, 0.011, wet)
+	world_env.fog_density = lerpf(0.0014, 0.005, wet)
 	world_env.ambient_light_energy = lerpf(0.2, 0.6, day) * (1.0 - 0.25 * wet)
 
 	var sun_c := Color(0.55, 0.65, 1.0).lerp(Color(1.0, 0.96, 0.9), day).lerp(Color(1.0, 0.65, 0.4), dusk * 0.6)
