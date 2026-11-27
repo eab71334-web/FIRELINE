@@ -656,9 +656,10 @@ var quad_mesh: QuadMesh
 var hit_marker_t := 0.0
 var vig_tex: GradientTexture2D
 var car_bb := AABB()
-var door_l: Node3D
-var door_open_l := 0.0
-var door_target_l := 0.0
+var doors: Array[Node3D] = [null, null]
+var door_open: Array[float] = [0.0, 0.0]
+var door_tgt: Array[float] = [0.0, 0.0]
+var scene_di := 0
 var trunk_pivot: Node3D
 var trunk_bay: MeshInstance3D
 var trunk_open := 0.0
@@ -1739,6 +1740,29 @@ func _synth_click(count: int) -> AudioStreamWAV:
 	return _wav(s, rate, false)
 
 
+func _synth_door(closing: bool) -> AudioStreamWAV:
+	var rate := 22050
+	var dur := 0.34 if closing else 0.24
+	var n := int(dur * float(rate))
+	var sm := PackedFloat32Array()
+	sm.resize(n)
+	var lp := 0.0
+	for i in n:
+		var t := float(i) / float(rate)
+		var nz := randf() * 2.0 - 1.0
+		var v := 0.0
+		if closing:
+			lp += (nz - lp) * 0.16
+			v = lp * exp(-t / 0.05) * 1.3 + sin(TAU * 68.0 * t) * exp(-t / 0.09) * 0.9
+			if t > 0.08 and t < 0.11:
+				v += (randf() * 2.0 - 1.0) * 0.5 * exp(-(t - 0.08) / 0.006)
+		else:
+			lp += (nz - lp) * 0.3
+			v = nz * exp(-t / 0.004) * 0.7 + lp * exp(-t / 0.06) * 0.35 + sin(TAU * 110.0 * t) * exp(-t / 0.05) * 0.4
+		sm[i] = v * 0.8
+	return _wav(sm, rate, false)
+
+
 func _synth_radio() -> AudioStreamWAV:
 	var rate := 22050
 	var n := int(0.4 * rate)
@@ -1789,6 +1813,8 @@ func _build_sounds() -> void:
 	sfx["skid"] = _synth_skid()
 	sfx["heli"] = _synth_heli()
 	sfx["reload"] = _synth_click(2)
+	sfx["door_open"] = _synth_door(false)
+	sfx["door_close"] = _synth_door(true)
 	sfx["radio"] = _synth_radio()
 	sfx["rain"] = _synth_rain()
 	for k in sfx.keys():
@@ -6421,8 +6447,13 @@ func _door_y() -> float:
 	return car_bb.position.y + car_bb.size.y * 0.30 + _door_h() * 0.5
 
 
+func _seat_di(di: int) -> Vector3:
+	var fx := 0.27 if di == 0 else 0.73
+	return Vector3(car_bb.position.x + car_bb.size.x * fx, car_bb.position.y + 0.2, _door_hinge_z() + _door_len() * 0.45)
+
+
 func _seat_local() -> Vector3:
-	return Vector3(car_bb.position.x + car_bb.size.x * 0.27, car_bb.position.y + 0.2, _door_hinge_z() + _door_len() * 0.45)
+	return _seat_di(0)
 
 
 func _fp_eye_local() -> Vector3:
@@ -6472,35 +6503,83 @@ func _car_body_color() -> Color:
 func _make_door(left: bool, col: Color) -> Node3D:
 	var sgn := -1.0 if left else 1.0
 	var dl := _door_len()
-	var dh := _door_h()
-	var dy := _door_y()
+	var y0 := car_bb.position.y + car_bb.size.y * 0.20
+	var y1 := car_bb.position.y + car_bb.size.y * 0.55
+	var y2 := car_bb.position.y + car_bb.size.y * 0.90
 	var pivot := Node3D.new()
-	pivot.position = Vector3(_door_x(left) + sgn * 0.02, 0.0, _door_hinge_z())
+	pivot.position = Vector3(_door_x(left) - sgn * 0.06, 0.0, _door_hinge_z())
 	var body := _mat(col)
-	body.metallic = 0.5
-	body.roughness = 0.35
-	var panel := MeshInstance3D.new()
-	panel.mesh = _boxm(Vector3(0.07, dh, dl))
-	panel.position = Vector3(0.0, dy, dl * 0.5)
-	panel.material_override = body
-	pivot.add_child(panel)
+	body.metallic = 0.55
+	body.roughness = 0.3
+	var dark := _mat(Color(0.04, 0.04, 0.05))
+	var chrome := _mat(Color(0.82, 0.84, 0.88))
+	chrome.metallic = 0.95
+	chrome.roughness = 0.18
+	var glass := _mat(Color(0.12, 0.18, 0.28, 0.5))
+	glass.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glass.metallic = 0.7
+	glass.roughness = 0.08
+	# اللوح السفلي
+	var lower := MeshInstance3D.new()
+	lower.mesh = _boxm(Vector3(0.08, y1 - y0, dl))
+	lower.position = Vector3(0.0, (y0 + y1) * 0.5, dl * 0.5)
+	lower.material_override = body
+	pivot.add_child(lower)
+	# الجزء الداخلي المظلم (يظهر عند الفتح)
 	var inner := MeshInstance3D.new()
-	inner.mesh = _boxm(Vector3(0.04, dh * 0.86, dl * 0.88))
-	inner.position = Vector3(-sgn * 0.045, dy, dl * 0.5)
-	inner.material_override = _mat(Color(0.05, 0.05, 0.07))
+	inner.mesh = _boxm(Vector3(0.03, y1 - y0 - 0.1, dl * 0.9))
+	inner.position = Vector3(-sgn * 0.055, (y0 + y1) * 0.5, dl * 0.5)
+	inner.material_override = _mat(Color(0.08, 0.08, 0.1))
 	pivot.add_child(inner)
+	# الزجاج
+	var win := MeshInstance3D.new()
+	win.mesh = _boxm(Vector3(0.025, y2 - y1 - 0.04, dl * 0.84))
+	win.position = Vector3(0.0, (y1 + y2) * 0.5, dl * 0.5)
+	win.material_override = glass
+	pivot.add_child(win)
+	# إطار النافذة
+	var top := MeshInstance3D.new()
+	top.mesh = _boxm(Vector3(0.05, 0.035, dl * 0.92))
+	top.position = Vector3(0.0, y2, dl * 0.5)
+	top.material_override = dark
+	pivot.add_child(top)
+	var fr := MeshInstance3D.new()
+	fr.mesh = _boxm(Vector3(0.05, y2 - y1, 0.04))
+	fr.position = Vector3(0.0, (y1 + y2) * 0.5, dl * 0.04)
+	fr.material_override = dark
+	pivot.add_child(fr)
+	var rr := MeshInstance3D.new()
+	rr.mesh = _boxm(Vector3(0.05, y2 - y1, 0.04))
+	rr.position = Vector3(0.0, (y1 + y2) * 0.5, dl * 0.96)
+	rr.material_override = dark
+	pivot.add_child(rr)
+	# شريط كروم على خط الخصر
+	var belt := MeshInstance3D.new()
+	belt.mesh = _boxm(Vector3(0.09, 0.02, dl * 0.97))
+	belt.position = Vector3(0.0, y1, dl * 0.5)
+	belt.material_override = chrome
+	pivot.add_child(belt)
+	# المرآة
+	var mir := MeshInstance3D.new()
+	mir.mesh = _boxm(Vector3(0.1, 0.1, 0.16))
+	mir.position = Vector3(sgn * 0.13, y1 + 0.1, dl * 0.02)
+	mir.material_override = body
+	pivot.add_child(mir)
+	var mg := MeshInstance3D.new()
+	mg.mesh = _boxm(Vector3(0.012, 0.08, 0.13))
+	mg.position = Vector3(sgn * 0.185, y1 + 0.1, dl * 0.02)
+	mg.material_override = glass
+	pivot.add_child(mg)
+	# المقبض
 	var handle := MeshInstance3D.new()
 	handle.name = "h"
-	handle.mesh = _boxm(Vector3(0.05, 0.04, 0.18))
-	handle.position = Vector3(sgn * 0.05, dy + dh * 0.2, dl * 0.82)
-	var chrome := _mat(Color(0.8, 0.82, 0.86))
-	chrome.metallic = 0.9
-	chrome.roughness = 0.2
+	handle.mesh = _boxm(Vector3(0.05, 0.035, 0.18))
+	handle.position = Vector3(sgn * 0.07, y1 - 0.07, dl * 0.8)
 	handle.material_override = chrome
 	pivot.add_child(handle)
 	var edge := Node3D.new()
 	edge.name = "e"
-	edge.position = Vector3(0.0, dy, dl)
+	edge.position = Vector3(0.0, y1 + 0.1, dl)
 	pivot.add_child(edge)
 	pivot.visible = false
 	return pivot
@@ -6514,8 +6593,9 @@ func _build_car_extras() -> void:
 	else:
 		car_bb = acc[0]
 	var col := _car_body_color()
-	door_l = _make_door(true, col)
-	car.add_child(door_l)
+	for di in 2:
+		doors[di] = _make_door(di == 0, col)
+		car.add_child(doors[di])
 
 	var tl := _trunk_len()
 	var body := _mat(col)
@@ -6592,23 +6672,28 @@ func _build_car_extras() -> void:
 
 func _update_car_extras(delta: float) -> void:
 	supply_cd = maxf(supply_cd - delta, 0.0)
-	if door_l == null:
+	if doors[0] == null:
 		return
-	var was_d := door_open_l
-	door_open_l = move_toward(door_open_l, door_target_l, delta * 2.0)
-	if was_d < 0.01 and door_open_l >= 0.01:
-		_sfx3d("reload", car.position, -2.0, 0.7, 40.0)
-	if was_d > 0.01 and door_open_l <= 0.01 and door_target_l <= 0.0:
-		_sfx3d("step", car.position, 6.0, 0.4, 40.0)
+	for di in 2:
+		var was_d: float = door_open[di]
+		var spd_d := 2.0 if door_tgt[di] > was_d else 3.4
+		door_open[di] = move_toward(was_d, door_tgt[di], delta * spd_d)
+		if was_d < 0.01 and door_open[di] >= 0.01:
+			_sfx3d("door_open", car.position, 0.0, randf_range(0.95, 1.05), 60.0)
+		if was_d > 0.01 and door_open[di] <= 0.01 and door_tgt[di] <= 0.0:
+			_sfx3d("door_close", car.position, 4.0, randf_range(0.95, 1.05), 70.0)
+			car_accel_s += 10.0
 	var was_t := trunk_open
 	trunk_open = move_toward(trunk_open, trunk_target, delta * 1.6)
 	if was_t < 0.01 and trunk_open >= 0.01:
 		_sfx3d("reload", car.position, -2.0, 0.6, 40.0)
 	if was_t > 0.01 and trunk_open <= 0.01 and trunk_target <= 0.0:
 		_sfx3d("step", car.position, 6.0, 0.35, 40.0)
-	var ed := door_open_l * door_open_l * (3.0 - 2.0 * door_open_l)
-	door_l.visible = door_open_l > 0.01
-	door_l.rotation.y = -deg_to_rad(68.0) * ed
+	for di in 2:
+		var dv: float = door_open[di]
+		var ed := dv * dv * (3.0 - 2.0 * dv) + 0.05 * sin(dv * PI)
+		doors[di].visible = dv > 0.01
+		doors[di].rotation.y = deg_to_rad(70.0) * ed * (-1.0 if di == 0 else 1.0)
 	var et := trunk_open * trunk_open * (3.0 - 2.0 * trunk_open)
 	trunk_pivot.visible = trunk_open > 0.01
 	trunk_pivot.rotation.x = -deg_to_rad(62.0) * et
@@ -6657,7 +6742,7 @@ func _ik_target(right: bool, pos: Vector3, pole: Vector3) -> void:
 func _scene_start(kind: int) -> void:
 	if scene_kind != 0 or dead or map_open:
 		return
-	if door_l == null:
+	if doors[0] == null:
 		if kind == 1 and not in_car and car_wreck_t <= 0.0:
 			_enter_car(0)
 		elif kind == 2 and in_car:
@@ -6667,7 +6752,10 @@ func _scene_start(kind: int) -> void:
 	if kind == 1:
 		if car_wreck_t > 0.0 or in_car or in_heli:
 			return
+		var loc := cf.affine_inverse() * player.position
+		scene_di = 0 if loc.x <= 0.0 else 1
 	elif kind == 2:
+		scene_di = 0
 		if not in_car:
 			return
 		in_car = false
@@ -6699,10 +6787,11 @@ func _scene_reset() -> void:
 	scene_ik_r = false
 	scene_ik_l = false
 	scene_lunge = 0.0
-	door_target_l = 0.0
+	door_tgt = [0.0, 0.0]
 	trunk_target = 0.0
 	if model != null:
 		model.scale = Vector3.ONE
+		model.rotation.x = 0.0
 	if bag_carried and bag_node != null:
 		bag_carried = false
 		bag_node.reparent(car, false)
@@ -6726,15 +6815,23 @@ func _scene_step(delta: float) -> void:
 	_animate(delta, true)
 
 
-func _door_outside(cf: Transform3D) -> Vector3:
-	var d := cf * Vector3(_door_x(true) - 0.95, 0.0, _door_hinge_z() + _door_len() * 0.5)
+func _sgn(di: int) -> float:
+	return -1.0 if di == 0 else 1.0
+
+
+func _door_outside(cf: Transform3D, di: int) -> Vector3:
+	var d := cf * Vector3(_door_x(di == 0) + _sgn(di) * 0.8, 0.0, _door_hinge_z() + _door_len() * 0.37 + 0.55)
 	d.y = player.position.y
 	return d
 
 
 func _scene_enter(delta: float, cf: Transform3D) -> void:
-	var dpos := _door_outside(cf)
-	var seat := cf * _seat_local()
+	var di := scene_di
+	var dpos := _door_outside(cf, di)
+	var seat := cf * _seat_di(di)
+	var drv := cf * _seat_di(0)
+	var hand_r := di == 0
+	var dh := doors[di].get_node("h") as Node3D
 	if scene_ph == 0:
 		if _walk_to(dpos, delta, 4.2) or scene_t > 3.0:
 			speed = 0.0
@@ -6742,22 +6839,38 @@ func _scene_enter(delta: float, cf: Transform3D) -> void:
 			scene_t = 0.0
 	elif scene_ph == 1:
 		speed = 0.0
-		_face(cf.origin, delta)
-		if scene_t < 0.55:
-			_ik_target(true, (door_l.get_node("h") as Node3D).global_position, Vector3.DOWN)
-		if scene_t > 0.2:
-			door_target_l = 1.0
-		if scene_t >= 0.8:
+		_face(dh.global_position, delta)
+		scene_lunge = 0.1 * sin(clampf(scene_t / 0.85, 0.0, 1.0) * PI)
+		if scene_t < 0.85:
+			_ik_target(hand_r, dh.global_position, Vector3.DOWN)
+		if scene_t > 0.25:
+			door_tgt[di] = 1.0
+		if scene_t >= 0.95:
 			scene_ph = 2
 			scene_t = 0.0
-	else:
-		var e := clampf(scene_t / 0.55, 0.0, 1.0)
+	elif scene_ph == 2:
+		var e := clampf(scene_t / 0.6, 0.0, 1.0)
 		var es := e * e * (3.0 - 2.0 * e)
 		speed = 0.0
-		player.position = dpos.lerp(seat, es) + Vector3(0, sin(es * PI) * 0.12, 0)
+		player.position = dpos.lerp(seat, es)
 		model.rotation.y = lerp_angle(model.rotation.y, car.rotation.y, 1.0 - exp(-10.0 * delta))
-		model.scale = Vector3(1.0, 1.0 - 0.14 * sin(es * PI), 1.0)
+		model.scale = Vector3(1.0, 1.0 - 0.18 * sin(es * PI), 1.0)
+		model.rotation.x = -0.32 * sin(es * PI)
 		if e >= 1.0:
+			if di == 0:
+				_finish_enter()
+			else:
+				scene_ph = 3
+				scene_t = 0.0
+	else:
+		var e3 := clampf(scene_t / 0.5, 0.0, 1.0)
+		var es3 := e3 * e3 * (3.0 - 2.0 * e3)
+		speed = 0.0
+		door_tgt[di] = 0.0
+		player.position = seat.lerp(drv, es3)
+		model.rotation.y = lerp_angle(model.rotation.y, car.rotation.y, 1.0 - exp(-10.0 * delta))
+		model.scale = Vector3(1.0, 1.0 - 0.1 * sin(es3 * PI), 1.0)
+		if e3 >= 1.0:
 			_finish_enter()
 
 
@@ -6766,42 +6879,49 @@ func _finish_enter() -> void:
 	scene_ik_r = false
 	scene_ik_l = false
 	model.scale = Vector3.ONE
+	model.rotation.x = 0.0
 	_enter_car(0)
-	door_target_l = 0.0
+	door_tgt = [0.0, 0.0]
 
 
 func _scene_exit(delta: float, cf: Transform3D) -> void:
-	var dpos := _door_outside(cf)
-	var seat := cf * _seat_local()
+	var dpos := _door_outside(cf, 0)
+	var seat := cf * _seat_di(0)
+	var dh := doors[0].get_node("h") as Node3D
 	if scene_ph == 0:
 		speed = 0.0
 		player.position = seat
-		door_target_l = 1.0
-		if scene_t >= 0.5:
+		door_tgt[0] = 1.0
+		if scene_t < 0.35:
+			_ik_target(true, dh.global_position, Vector3.DOWN)
+		if scene_t >= 0.55:
 			scene_ph = 1
 			scene_t = 0.0
 	elif scene_ph == 1:
-		var e := clampf(scene_t / 0.55, 0.0, 1.0)
+		var e := clampf(scene_t / 0.6, 0.0, 1.0)
 		var es := e * e * (3.0 - 2.0 * e)
 		speed = 0.0
-		player.position = seat.lerp(dpos, es) + Vector3(0, sin(es * PI) * 0.12, 0)
+		player.position = seat.lerp(dpos, es)
 		var outward := cf.basis * Vector3(-1, 0, 0)
 		model.rotation.y = lerp_angle(model.rotation.y, atan2(-outward.x, -outward.z), 1.0 - exp(-8.0 * delta))
-		model.scale = Vector3(1.0, 1.0 - 0.14 * sin(es * PI), 1.0)
+		model.scale = Vector3(1.0, 1.0 - 0.18 * sin(es * PI), 1.0)
+		model.rotation.x = -0.28 * sin(es * PI)
 		if e >= 1.0:
 			model.scale = Vector3.ONE
+			model.rotation.x = 0.0
 			scene_ph = 2
 			scene_t = 0.0
 	else:
 		speed = 0.0
-		_face(cf.origin, delta)
-		if scene_t >= 0.15:
-			door_target_l = 0.0
-		_ik_target(true, (door_l.get_node("e") as Node3D).global_position, Vector3.DOWN)
-		if door_open_l <= 0.02 and scene_t > 0.3:
+		_face(dh.global_position, delta)
+		if scene_t >= 0.25:
+			door_tgt[0] = 0.0
+		_ik_target(true, (doors[0].get_node("e") as Node3D).global_position, Vector3.DOWN)
+		if door_open[0] <= 0.02 and scene_t > 0.4:
 			scene_kind = 0
 			scene_ik_r = false
 			model.scale = Vector3.ONE
+			model.rotation.x = 0.0
 			player_col.set_deferred("disabled", false)
 
 
