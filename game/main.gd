@@ -404,6 +404,10 @@ var big_blur: ColorRect
 var mini_view := 170.0
 var glass_shader: Shader
 var sb_plate: StyleBoxFlat
+var sb_key: StyleBoxFlat
+var sb_key_dn: StyleBoxFlat
+var sb_gas_dn: StyleBoxFlat
+var sb_brk_dn: StyleBoxFlat
 var big: Control
 var wheel: Control
 var pc: Control
@@ -771,6 +775,18 @@ func _additive(c: Color) -> StandardMaterial3D:
 	return m
 
 
+func _key_style(bg: Color, border: Color) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = bg
+	sb.set_corner_radius_all(40)
+	sb.border_color = border
+	sb.set_border_width_all(3)
+	sb.shadow_color = Color(0, 0, 0, 0.28)
+	sb.shadow_size = 14
+	sb.shadow_offset = Vector2(0, 6)
+	return sb
+
+
 func _glass_mat(tint_col: Color, tint: float, blur: float) -> ShaderMaterial:
 	if glass_shader == null:
 		glass_shader = Shader.new()
@@ -802,13 +818,13 @@ func _vp() -> Vector2:
 
 func _jump_center() -> Vector2:
 	if in_car and not is_passenger:
-		return _vp() - Vector2(380, 150)
+		return _vp() - Vector2(380, 385)
 	return _vp() - Vector2(170, 170)
 
 
 func _act_center() -> Vector2:
 	if in_car and not is_passenger:
-		return _vp() - Vector2(380, 330)
+		return _vp() - Vector2(150, 465)
 	return _vp() - Vector2(350, 130)
 
 
@@ -1047,6 +1063,10 @@ func _init_assets() -> void:
 	sb_map.border_color = Color(1, 1, 1, 0.9)
 	sb_map.set_border_width_all(4)
 
+	sb_key = _key_style(Color(1, 1, 1, 0.13), Color(1, 1, 1, 0.82))
+	sb_key_dn = _key_style(Color(1, 1, 1, 0.32), Color(1, 1, 1, 1.0))
+	sb_gas_dn = _key_style(Color(0.2, 0.85, 1.0, 0.42), Color(0.72, 0.96, 1.0, 1.0))
+	sb_brk_dn = _key_style(Color(1.0, 0.3, 0.28, 0.42), Color(1.0, 0.78, 0.74, 1.0))
 	sb_plate = StyleBoxFlat.new()
 	sb_plate.bg_color = Color(1, 1, 1, 0.93)
 	sb_plate.set_corner_radius_all(30)
@@ -3760,12 +3780,15 @@ func _icon(c: Control, kind: String, p: Vector2, u: float) -> void:
 
 
 func _btn(c: Control, center: Vector2, r: float, pressed: bool, kind: String, caption: String) -> void:
-	c.draw_circle(center, r, Color(1, 1, 1, 0.32 if pressed else 0.12))
-	c.draw_arc(center, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9), 3.0, true)
-	var shift := -r * 0.12 if caption != "" else 0.0
-	_icon(c, kind, center + Vector2(0, shift), r * 0.42)
+	var rr := r * (0.94 if pressed else 1.0)
+	c.draw_circle(center + Vector2(0, 6), rr + 4.0, Color(0, 0, 0, 0.15))
+	c.draw_circle(center, rr, Color(1, 1, 1, 0.32 if pressed else 0.13))
+	c.draw_arc(center, rr - 4.0, deg_to_rad(205.0), deg_to_rad(335.0), 24, Color(1, 1, 1, 0.35), 2.5, true)
+	c.draw_arc(center, rr, 0.0, TAU, 48, Color(1, 1, 1, 1.0 if pressed else 0.82), 3.0, true)
+	var shift := -rr * 0.12 if caption != "" else 0.0
+	_icon(c, kind, center + Vector2(0, shift), rr * 0.42)
 	if caption != "":
-		_txt(c, caption, center + Vector2(0, r * 0.62), 17, Color(1, 1, 1, 0.9))
+		_txt(c, caption, center + Vector2(0, rr * 0.62), 17, Color(1, 1, 1, 0.92))
 
 
 func _mini_rot() -> float:
@@ -3796,7 +3819,7 @@ func _draw_ui() -> void:
 	var up_cap := "JUMP"
 	if in_car and not is_passenger:
 		up_kind = "brake"
-		up_cap = "BRAKE"
+		up_cap = "E-BRAKE"
 	elif in_heli:
 		up_cap = "UP"
 	_btn(ui, _jump_center(), 70.0, jump_id != -1, up_kind, up_cap)
@@ -3814,10 +3837,10 @@ func _draw_ui() -> void:
 		_btn(ui, _radio_center(), 42.0, radio_i > 0, "radio", "")
 		if radio_i > 0:
 			ui.draw_string(ThemeDB.fallback_font, Vector2(30.0, 440.0), String(radio_names[radio_i]), HORIZONTAL_ALIGNMENT_LEFT, 320, 20, Color(1, 1, 1, 0.85))
-		_arrow_btn(ui, _arrow_center("L"), 78.0, left_id != -1, "aL")
-		_arrow_btn(ui, _arrow_center("R"), 78.0, right_id != -1, "aR")
-		_arrow_btn(ui, _arrow_center("U"), 88.0, gas_id != -1, "aU")
-		_arrow_btn(ui, _arrow_center("D"), 88.0, rev_id != -1, "aD")
+		_steer_btn(ui, "L", left_id != -1)
+		_steer_btn(ui, "R", right_id != -1)
+		_pedal(ui, "U", gas_id != -1)
+		_pedal(ui, "D", rev_id != -1)
 	if near_trunk and not in_car and scene_kind == 0:
 		_btn(ui, _trunk_center(), 62.0, false, "bag", "TRUNK")
 	_btn(ui, _phone_btn_center(), 52.0, phone_open, "phone", "")
@@ -3999,38 +4022,52 @@ func _draw_wheel() -> void:
 
 func _draw_gauge() -> void:
 	var s := _vp()
-	var c := Vector2(s.x * 0.5, s.y - 160.0)
-	var r := 130.0
+	var c := Vector2(s.x * 0.5, s.y - 150.0)
+	var r := 120.0
 	var kmh := absf(car_speed) * 3.6
 	var ratio := clampf(kmh / GAUGE_MAX, 0.0, 1.0)
 	var a0 := deg_to_rad(135.0)
 	var sweep := deg_to_rad(270.0)
 
-	ui.draw_circle(c, r + 16.0, Color(0.03, 0.04, 0.06, 0.75))
-	ui.draw_arc(c, r, a0, a0 + sweep, 64, Color(1, 1, 1, 0.18), 10.0, true)
-	ui.draw_arc(c, r, a0 + sweep * 0.82, a0 + sweep, 24, Color(0.9, 0.15, 0.15, 0.55), 10.0, true)
-	var col := Color(0.2, 0.85, 1.0).lerp(Color(1.0, 0.25, 0.2), clampf((ratio - 0.55) / 0.45, 0.0, 1.0))
-	if ratio > 0.005:
-		ui.draw_arc(c, r, a0, a0 + sweep * ratio, 64, col, 10.0, true)
+	# قرص زجاجي داكن مع ظل ناعم
+	for i in 7:
+		ui.draw_circle(c + Vector2(0, 7), r + 26.0 + float(i) * 2.2, Color(0, 0, 0, 0.035))
+	ui.draw_circle(c, r + 24.0, Color(0.03, 0.05, 0.09, 0.66))
+	ui.draw_circle(c, r - 22.0, Color(1, 1, 1, 0.035))
+	ui.draw_arc(c, r + 24.0, 0.0, TAU, 96, Color(1, 1, 1, 0.4), 2.5, true)
+	ui.draw_arc(c, r - 24.0, a0, a0 + sweep, 64, Color(1, 1, 1, 0.14), 1.5, true)
 
-	for i in range(0, 12):
-		var f := float(i) / 11.0
-		var ang := a0 + sweep * f
+	# حلقة LED مقسمة: سماوي ثم كهرماني ثم أحمر
+	var nseg := 45
+	var step := sweep / float(nseg)
+	for i in nseg:
+		var f := float(i) / float(nseg - 1)
+		var lit := (float(i) + 0.5) / float(nseg) <= ratio
+		var col := Color(0.2, 0.85, 1.0).lerp(Color(1.0, 0.75, 0.2), clampf((f - 0.5) / 0.25, 0.0, 1.0)).lerp(Color(1.0, 0.2, 0.2), clampf((f - 0.75) / 0.2, 0.0, 1.0))
+		var cc := Color(1, 1, 1, 0.13)
+		if lit:
+			cc = col
+		elif f > 0.8:
+			cc = Color(1.0, 0.25, 0.25, 0.2)
+		var s0 := a0 + step * float(i) + step * 0.12
+		var s1 := a0 + step * float(i) + step * 0.88
+		if lit:
+			ui.draw_arc(c, r, s0, s1, 4, Color(col.r, col.g, col.b, 0.28), 19.0, true)
+		ui.draw_arc(c, r, s0, s1, 4, cc, 12.0, true)
+
+	# أرقام السرعة
+	for i in range(0, 12, 2):
+		var f2 := float(i) / 11.0
+		var ang := a0 + sweep * f2
 		var dir := Vector2(cos(ang), sin(ang))
-		ui.draw_line(c + dir * (r - 28.0), c + dir * (r - 8.0), Color(1, 1, 1, 0.9), 3.0, true)
-		if i % 2 == 0:
-			_txt(ui, str(i * 20), c + dir * (r - 50.0), 20, Color(1, 1, 1, 0.85))
-		if i < 11:
-			var ang2 := a0 + sweep * ((float(i) + 0.5) / 11.0)
-			var d2 := Vector2(cos(ang2), sin(ang2))
-			ui.draw_line(c + d2 * (r - 18.0), c + d2 * (r - 8.0), Color(1, 1, 1, 0.5), 2.0, true)
+		_txt(ui, str(i * 20), c + dir * (r - 30.0), 16, Color(1, 1, 1, 0.62))
 
+	# مؤشر الرأس
 	var na := a0 + sweep * ratio
 	var nd := Vector2(cos(na), sin(na))
-	ui.draw_line(c - nd * 14.0, c + nd * (r - 20.0), Color(1, 0.3, 0.2), 5.0, true)
-	ui.draw_circle(c, 14.0, Color(0.15, 0.15, 0.18))
-	ui.draw_circle(c, 7.0, Color(1, 0.3, 0.2))
+	ui.draw_circle(c + nd * (r + 20.0), 6.0, Color(1, 1, 1, 0.95))
 
+	# ناقل الحركة
 	var g := "N"
 	var gc := Color(1, 1, 1, 0.6)
 	if car_speed > 0.8:
@@ -4039,12 +4076,20 @@ func _draw_gauge() -> void:
 	elif car_speed < -0.8:
 		g = "R"
 		gc = Color(1, 0.6, 0.2)
-	_txt(ui, g, c + Vector2(0, -48), 36, gc)
-	_txt(ui, str(int(kmh)), c + Vector2(0, 56), 58)
-	_txt(ui, "KM/H", c + Vector2(0, 96), 20, Color(1, 1, 1, 0.6))
+	var gp := c + Vector2(0, -50.0)
+	ui.draw_circle(gp, 20.0, Color(gc.r, gc.g, gc.b, 0.16))
+	ui.draw_arc(gp, 20.0, 0.0, TAU, 28, Color(gc.r, gc.g, gc.b, 0.85), 2.5, true)
+	_txt(ui, g, gp, 26, gc)
+	_txt(ui, str(int(kmh)), c + Vector2(0, 12.0), 66)
+	_txt(ui, "KM/H", c + Vector2(0, 54.0), 17, Color(1, 1, 1, 0.55))
+
+	# صحة السيارة: 10 شرائح
 	var chf := clampf(car_hp / 100.0, 0.0, 1.0)
-	ui.draw_rect(Rect2(c.x - 70.0, c.y + 118.0, 140.0, 10.0), Color(0, 0, 0, 0.5))
-	ui.draw_rect(Rect2(c.x - 70.0, c.y + 118.0, 140.0 * chf, 10.0), Color(1.0 - chf * 0.6, 0.3 + chf * 0.5, 0.15))
+	var hcol := Color(1.0, 0.25, 0.2).lerp(Color(0.3, 0.95, 0.5), chf)
+	for i in 10:
+		var on := float(i) < ceilf(chf * 10.0)
+		var rx := c.x - 49.0 + float(i) * 10.0
+		ui.draw_rect(Rect2(rx, c.y + 74.0, 8.0, 7.0), hcol if on else Color(1, 1, 1, 0.14))
 
 
 func _mp(w: Vector2, origin: Vector2, w_off: Vector2, sc: float, rot: float) -> Vector2:
@@ -4736,8 +4781,8 @@ func _update_camera(delta: float) -> void:
 		if look_id == -1:
 			cam_yaw = lerp_angle(cam_yaw, heli.rotation.y, 1.0 - exp(-2.0 * delta))
 	elif in_car:
-		dist = 7.5 + cratio * 2.5
-		h = 1.9
+		dist = 5.6 + cratio * 1.8
+		h = 1.75
 		shoulder = 0.0
 		follow = 16.0
 		if look_id == -1:
@@ -6276,28 +6321,73 @@ func _trunk_center() -> Vector2:
 	return _vp() - Vector2(520.0, 130.0)
 
 
-func _arrow_center(k: String) -> Vector2:
-	var s := _vp()
+func _arrow_rect(k: String) -> Rect2:
+	var sv := _vp()
+	var c := Vector2.ZERO
+	var sz := Vector2.ZERO
 	if k == "L":
-		return Vector2(170.0, s.y - 150.0)
-	if k == "R":
-		return Vector2(390.0, s.y - 150.0)
-	if k == "U":
-		return Vector2(s.x - 170.0, s.y - 340.0)
-	return Vector2(s.x - 170.0, s.y - 150.0)
+		c = Vector2(180.0, sv.y - 140.0)
+		sz = Vector2(210.0, 170.0)
+	elif k == "R":
+		c = Vector2(410.0, sv.y - 140.0)
+		sz = Vector2(210.0, 170.0)
+	elif k == "U":
+		c = Vector2(sv.x - 150.0, sv.y - 215.0)
+		sz = Vector2(190.0, 330.0)
+	else:
+		c = Vector2(sv.x - 380.0, sv.y - 170.0)
+		sz = Vector2(180.0, 240.0)
+	return Rect2(c - sz * 0.5, sz)
+
+
+func _arrow_center(k: String) -> Vector2:
+	return _arrow_rect(k).get_center()
 
 
 func _arrow_hit(p: Vector2) -> String:
 	for k in ["L", "R", "U", "D"]:
-		if p.distance_to(_arrow_center(String(k))) < 98.0:
+		if _arrow_rect(String(k)).grow(10.0).has_point(p):
 			return String(k)
 	return ""
 
 
-func _arrow_btn(c: Control, center: Vector2, r: float, pressed: bool, kind: String) -> void:
-	c.draw_circle(center, r, Color(1, 1, 1, 0.34 if pressed else 0.12))
-	c.draw_arc(center, r, 0.0, TAU, 48, Color(1, 1, 1, 0.9), 3.0, true)
-	_icon(c, kind, center, r * 0.42)
+func _steer_btn(c: Control, k: String, pressed: bool) -> void:
+	var r := _arrow_rect(k)
+	if pressed:
+		r = r.grow(-5.0)
+	c.draw_style_box(sb_key_dn if pressed else sb_key, r)
+	var ctr := r.get_center()
+	var sgn := -1.0 if k == "L" else 1.0
+	var col := Color(1, 1, 1, 1.0 if pressed else 0.88)
+	for i in 2:
+		var ox := ctr.x + sgn * (float(i) * 30.0 - 15.0)
+		var pts := PackedVector2Array([Vector2(ox - sgn * 17.0, ctr.y - 38.0), Vector2(ox + sgn * 17.0, ctr.y), Vector2(ox - sgn * 17.0, ctr.y + 38.0)])
+		c.draw_polyline(pts, Color(col.r, col.g, col.b, col.a * (1.0 if i == 0 else 0.4)), 11.0, true)
+
+
+func _pedal(c: Control, k: String, pressed: bool) -> void:
+	var r := _arrow_rect(k)
+	var gas := k == "U"
+	if pressed:
+		r = r.grow(-5.0)
+	var sbx := sb_key
+	if pressed:
+		sbx = sb_gas_dn if gas else sb_brk_dn
+	c.draw_style_box(sbx, r)
+	var cx := r.get_center().x
+	var gy := r.position.y + r.size.y * 0.46
+	var gcol := Color(1, 1, 1, 0.34 if pressed else 0.2)
+	while gy < r.end.y - 52.0:
+		c.draw_line(Vector2(r.position.x + 30.0, gy), Vector2(r.end.x - 30.0, gy), gcol, 3.0, true)
+		gy += 22.0
+	var ic := Color(1, 1, 1, 1.0 if pressed else 0.88)
+	var dir := -1.0 if gas else 1.0
+	var y0 := r.position.y + (r.size.y * 0.2 if gas else r.size.y * 0.22)
+	for i in 2:
+		var yy := y0 + float(i) * 30.0
+		var pts := PackedVector2Array([Vector2(cx - 32.0, yy - dir * 13.0), Vector2(cx, yy + dir * 13.0), Vector2(cx + 32.0, yy - dir * 13.0)])
+		c.draw_polyline(pts, Color(ic.r, ic.g, ic.b, ic.a * (1.0 if i == 0 else 0.4)), 10.0, true)
+	_txt(c, "GAS" if gas else "BRAKE", Vector2(cx, r.end.y - 28.0), 26 if gas else 22, ic)
 
 
 func _clear_drive_ids() -> void:
