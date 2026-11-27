@@ -52,9 +52,9 @@ const CAR_BRAKE := 32.0
 const WHEELBASE := 4.2
 const GAUGE_MAX := 220.0
 const MAP_HALF := 180.0
-const MINI_W := 380.0
-const MINI_H := 240.0
-const MINI_VIEW := 190.0
+const MINI_W := 300.0
+const MINI_H := 300.0
+const MINI_VIEW := 170.0
 
 const HELI_SPEED := 34.0
 const HELI_MAX_ALT := 130.0
@@ -398,6 +398,12 @@ var cam: Camera3D
 var ui: Control
 var mini_panel: Panel
 var mini: Control
+var mini_glass: ColorRect
+var mini_top: Control
+var big_blur: ColorRect
+var mini_view := 170.0
+var glass_shader: Shader
+var sb_plate: StyleBoxFlat
 var big: Control
 var wheel: Control
 var pc: Control
@@ -765,6 +771,31 @@ func _additive(c: Color) -> StandardMaterial3D:
 	return m
 
 
+func _glass_mat(tint_col: Color, tint: float, blur: float) -> ShaderMaterial:
+	if glass_shader == null:
+		glass_shader = Shader.new()
+		glass_shader.code = """shader_type canvas_item;
+uniform sampler2D screen_tex : hint_screen_texture, repeat_disable, filter_linear_mipmap;
+uniform vec4 tint_col : source_color = vec4(0.97, 0.98, 1.0, 1.0);
+uniform float tint : hint_range(0.0, 1.0) = 0.5;
+uniform float blur : hint_range(0.0, 7.0) = 3.0;
+void fragment() {
+	vec3 bg = textureLod(screen_tex, SCREEN_UV, blur).rgb;
+	float l = dot(bg, vec3(0.299, 0.587, 0.114));
+	bg = mix(bg, vec3(l), 0.45);
+	vec3 col = mix(bg, tint_col.rgb, tint);
+	col += 0.05 - UV.y * 0.08;
+	COLOR = vec4(col, 1.0);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = glass_shader
+	m.set_shader_parameter("tint_col", tint_col)
+	m.set_shader_parameter("tint", tint)
+	m.set_shader_parameter("blur", blur)
+	return m
+
+
 func _vp() -> Vector2:
 	return get_viewport().get_visible_rect().size
 
@@ -795,7 +826,7 @@ func _phone_btn_center() -> Vector2:
 
 func _mini_rect() -> Rect2:
 	var s := _vp()
-	return Rect2(s.x - MINI_W - 40.0, 40.0, MINI_W, MINI_H)
+	return Rect2(s.x - MINI_W - 64.0, 46.0, MINI_W, MINI_H)
 
 
 func _big_rect() -> Rect2:
@@ -1016,7 +1047,15 @@ func _init_assets() -> void:
 	sb_map.border_color = Color(1, 1, 1, 0.9)
 	sb_map.set_border_width_all(4)
 
-	# ---- الخريطة المصغرة (مستطيل أبيض) ----
+	sb_plate = StyleBoxFlat.new()
+	sb_plate.bg_color = Color(1, 1, 1, 0.93)
+	sb_plate.set_corner_radius_all(30)
+	sb_plate.border_color = Color(1, 1, 1, 0.95)
+	sb_plate.set_border_width_all(3)
+	sb_plate.shadow_color = Color(0, 0, 0, 0.35)
+	sb_plate.shadow_size = 28
+
+	# ---- الخريطة المصغرة (دائرة زجاجية بيضاء شفافة) ----
 	sb_mini = StyleBoxFlat.new()
 	sb_mini.draw_center = false
 	sb_mini.border_color = Color(0.16, 0.18, 0.24)
@@ -3503,16 +3542,26 @@ func _build_ui() -> void:
 	mini_panel = Panel.new()
 	mini_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sbm := StyleBoxFlat.new()
-	sbm.bg_color = Color(0.97, 0.97, 0.98)
-	sbm.set_corner_radius_all(26)
+	sbm.bg_color = Color(1, 1, 1, 1)
+	sbm.set_corner_radius_all(int(MINI_W * 0.5))
 	mini_panel.add_theme_stylebox_override("panel", sbm)
-	mini_panel.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	mini_panel.clip_children = CanvasItem.CLIP_CHILDREN_ONLY
 	layer.add_child(mini_panel)
+	mini_glass = ColorRect.new()
+	mini_glass.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mini_glass.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mini_glass.material = _glass_mat(Color(0.98, 0.99, 1.0), 0.72, 3.0)
+	mini_panel.add_child(mini_glass)
 	mini = Control.new()
 	mini.set_anchors_preset(Control.PRESET_FULL_RECT)
 	mini.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	mini.draw.connect(_draw_mini)
 	mini_panel.add_child(mini)
+	mini_top = Control.new()
+	mini_top.set_anchors_preset(Control.PRESET_FULL_RECT)
+	mini_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	mini_top.draw.connect(_draw_mini_top)
+	layer.add_child(mini_top)
 
 	pc = Control.new()
 	pc.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -3543,6 +3592,12 @@ func _build_ui() -> void:
 	pc_top.visible = false
 	layer.add_child(pc_top)
 
+	big_blur = ColorRect.new()
+	big_blur.set_anchors_preset(Control.PRESET_FULL_RECT)
+	big_blur.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	big_blur.material = _glass_mat(Color(0.03, 0.05, 0.09), 0.5, 3.5)
+	big_blur.visible = false
+	layer.add_child(big_blur)
 	big = Control.new()
 	big.set_anchors_preset(Control.PRESET_FULL_RECT)
 	big.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -3588,7 +3643,15 @@ func _process(delta: float) -> void:
 	var r := _mini_rect()
 	mini_panel.position = r.position
 	mini_panel.size = r.size
+	mini_top.visible = not menu_active
+	var mv := MINI_VIEW
+	if in_heli:
+		mv = MINI_VIEW * 1.8
+	elif in_car and not is_passenger:
+		mv = lerpf(MINI_VIEW, MINI_VIEW * 1.65, clampf(absf(car_speed) / CAR_MAX, 0.0, 1.0))
+	mini_view = lerpf(mini_view, mv, 1.0 - exp(-3.0 * delta))
 	mini.queue_redraw()
+	mini_top.queue_redraw()
 	ui.queue_redraw()
 	if map_open:
 		big.queue_redraw()
@@ -3766,11 +3829,13 @@ func _draw_ui() -> void:
 		_txt(ui, "%d KM/H" % int(absf(heli_speed) * 3.6), Vector2(s.x * 0.5, s.y - 100.0), 28, Color(1, 1, 1, 0.75))
 
 	var mr := _mini_rect()
-	# ظل الخريطة (المستطيل نفسه يُرسم داخل _draw_mini)
-	ui.draw_style_box(sb_mini_shadow, Rect2(mr.position + Vector2(0, 6), mr.size))
+	# ظل ناعم للخريطة الدائرية
+	var mcen := mr.get_center()
+	for si in 9:
+		ui.draw_circle(mcen + Vector2(0, 6), mr.size.x * 0.5 + 2.0 + float(si) * 2.6, Color(0, 0, 0, 0.04))
 
 	# ---- شريط الدم (أحمر) ----
-	var hb := Rect2(mr.position.x, mr.end.y + 16.0, mr.size.x, 30.0)
+	var hb := Rect2(mr.position.x, mr.end.y + 24.0, mr.size.x, 30.0)
 	ui.draw_style_box(sb_hp_bg, hb)
 	var hf := clampf(hp / 100.0, 0.0, 1.0)
 	if hf > 0.0:
@@ -3784,7 +3849,7 @@ func _draw_ui() -> void:
 	_txt(ui, "%d" % int(hp), hb.position + hb.size * 0.5 + Vector2(10, 0), 17)
 
 	var w: Dictionary = WEAPONS[cur_weapon]
-	var pill := Rect2(mr.position.x, mr.end.y + 58.0, mr.size.x, 46.0)
+	var pill := Rect2(mr.position.x, mr.end.y + 66.0, mr.size.x, 46.0)
 	ui.draw_style_box(sb_pill, pill)
 	ui.draw_string(ThemeDB.fallback_font, pill.position + Vector2(18, 32), String(w["name"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color.WHITE)
 	if cur_weapon > 0:
@@ -3823,7 +3888,7 @@ func _draw_ui() -> void:
 		var va := clampf((40.0 - hp) / 40.0, 0.0, 1.0) * (0.55 + 0.45 * sin(time * 5.0))
 		ui.draw_texture_rect(_vignette_tex(), Rect2(Vector2.ZERO, s), false, Color(1, 1, 1, va))
 	if dest_set:
-		_txt(ui, "%d m" % int(_route_len()), Vector2(mr.position.x + mr.size.x * 0.5, mr.end.y + 130.0), 30, Color(0.85, 0.5, 1.0))
+		_txt(ui, "%d m" % int(_route_len()), Vector2(mr.position.x + mr.size.x * 0.5, mr.end.y + 142.0), 30, Color(0.55, 0.82, 1.0))
 	if arrived_t > 0.0:
 		_txt(ui, "ARRIVED", Vector2(s.x * 0.5, 150.0), 60, Color(1, 1, 1))
 	if toast_t > 0.0:
@@ -3839,9 +3904,9 @@ func _draw_ui() -> void:
 			ly += 28.0
 	var clk_h := int(day_t * 24.0) % 24
 	var clk_m := int(fmod(day_t * 24.0, 1.0) * 60.0)
-	_txt(ui, "%02d:%02d" % [clk_h, clk_m], Vector2(66.0, 200.0), 24, Color(1, 1, 1, 0.8))
+	_txt(ui, "%02d:%02d" % [clk_h, clk_m], Vector2(s.x * 0.5 - 300.0, 62.0), 26, Color(1, 1, 1, 0.85))
 	if rain_i > 0.3:
-		_txt(ui, "RAIN", Vector2(66.0, 226.0), 18, Color(0.6, 0.8, 1.0, 0.9))
+		_txt(ui, "RAIN", Vector2(s.x * 0.5 - 300.0, 90.0), 18, Color(0.6, 0.8, 1.0, 0.9))
 	if in_car and car_hp < 30.0 and car_wreck_t <= 0.0 and (int(time * 4.0) % 2 == 0):
 		_txt(ui, "ENGINE ON FIRE!", Vector2(s.x * 0.5, 175.0), 38, Color(1.0, 0.45, 0.1))
 	_draw_mission(s)
@@ -4002,105 +4067,163 @@ func _clamp_blip(p: Vector2, origin: Vector2, circle_r: float, bounds: Rect2) ->
 	return Vector2(clampf(p.x, bounds.position.x + 12.0, bounds.end.x - 12.0), clampf(p.y, bounds.position.y + 12.0, bounds.end.y - 12.0))
 
 
+func _arrow_pts(pp: Vector2, d: Vector2, perp: Vector2, k: float) -> PackedVector2Array:
+	return PackedVector2Array([
+		pp + d * 18.0 * k,
+		pp - d * 11.0 * k + perp * 11.5 * k,
+		pp - d * 5.0 * k,
+		pp - d * 11.0 * k - perp * 11.5 * k
+	])
+
+
+func _blip_dot(c: Control, p: Vector2, r: float, col: Color) -> void:
+	c.draw_circle(p + Vector2(0, 1.5), r + 2.5, Color(0, 0, 0, 0.18))
+	c.draw_circle(p, r + 2.5, Color(1, 1, 1, 0.97))
+	c.draw_circle(p, r, col)
+
+
 func _draw_map_content(c: Control, o: Vector2, wo: Vector2, sc: float, k: float, rot: float, circle_r: float, bounds: Rect2, cull: float) -> void:
 	var pc2 := -wo
 	for r in block_rects:
 		if cull > 0.0 and (r.get_center() - pc2).length() > cull:
 			continue
-		_wrect(c, r, o, wo, sc, rot, Color(0.85, 0.86, 0.89))
+		_wrect(c, r, o, wo, sc, rot, Color(0.58, 0.65, 0.76, 0.24))
 	for r in bld_rects:
 		if cull > 0.0 and (r.get_center() - pc2).length() > cull:
 			continue
-		_wrect(c, r, o, wo, sc, rot, Color(0.7, 0.72, 0.79))
-	var lc := Color(0.9, 0.74, 0.25, 0.7)
+		_wrect(c, r, o, wo, sc, rot, Color(0.36, 0.44, 0.58, 0.42))
+	var lc := Color(0.95, 0.72, 0.2, 0.5)
 	for i in range(-3, 4):
 		var a := float(i) * BLOCK
-		c.draw_line(_mp(Vector2(a, -ROAD_MAX), o, wo, sc, rot), _mp(Vector2(a, ROAD_MAX), o, wo, sc, rot), lc, 1.5 * k)
-		c.draw_line(_mp(Vector2(-ROAD_MAX, a), o, wo, sc, rot), _mp(Vector2(ROAD_MAX, a), o, wo, sc, rot), lc, 1.5 * k)
+		c.draw_line(_mp(Vector2(a, -ROAD_MAX), o, wo, sc, rot), _mp(Vector2(a, ROAD_MAX), o, wo, sc, rot), lc, 1.2 * k)
+		c.draw_line(_mp(Vector2(-ROAD_MAX, a), o, wo, sc, rot), _mp(Vector2(ROAD_MAX, a), o, wo, sc, rot), lc, 1.2 * k)
 
 	if route.size() >= 2:
 		var pts := PackedVector2Array()
 		for v in route:
 			pts.append(_mp(v, o, wo, sc, rot))
-		c.draw_polyline(pts, Color(0.62, 0.2, 0.9), 5.0 * k, true)
+		c.draw_polyline(pts, Color(1, 1, 1, 0.95), 9.0 * k, true)
+		c.draw_polyline(pts, Color(0.08, 0.48, 1.0), 5.0 * k, true)
 
 	if dest_set:
 		var dp := _clamp_blip(_mp(dest, o, wo, sc, rot), o, circle_r, bounds)
-		c.draw_circle(dp, 11.0 * k, Color(0.62, 0.2, 0.9))
-		c.draw_circle(dp, 4.5 * k, Color.WHITE)
+		var pulse := fmod(time, 1.4) / 1.4
+		c.draw_arc(dp, (11.0 + 18.0 * pulse) * k, 0.0, TAU, 32, Color(0.95, 0.2, 0.4, (1.0 - pulse) * 0.7), 2.5 * k, true)
+		_blip_dot(c, dp, 8.0 * k, Color(0.95, 0.2, 0.4))
+		c.draw_circle(dp, 3.0 * k, Color.WHITE)
 
 	var flash := int(time * 4.0) % 2 == 0
 	var pol := Color(0.2, 0.45, 1.0) if flash else Color(1.0, 0.18, 0.18)
 	for cop in cops:
 		var cpp := _clamp_blip(_mp(Vector2(cop.position.x, cop.position.z), o, wo, sc, rot), o, circle_r, bounds)
-		c.draw_circle(cpp, 9.0 * k, Color.WHITE)
-		c.draw_circle(cpp, 6.5 * k, pol)
+		_blip_dot(c, cpp, 6.5 * k, pol)
 	for off in officers:
 		if not off.dead:
 			var opp := _clamp_blip(_mp(Vector2(off.position.x, off.position.z), o, wo, sc, rot), o, circle_r, bounds)
-			c.draw_circle(opp, 5.5 * k, pol)
+			c.draw_circle(opp, 5.0 * k, Color(1, 1, 1, 0.95))
+			c.draw_circle(opp, 3.4 * k, pol)
 
 	if not in_car:
 		var cp := _clamp_blip(_mp(Vector2(car.position.x, car.position.z), o, wo, sc, rot), o, circle_r, bounds)
-		c.draw_rect(Rect2(cp - Vector2(6, 6) * k, Vector2(12, 12) * k), Color(0.1, 0.12, 0.18))
-		c.draw_rect(Rect2(cp - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(0.3, 0.7, 1.0))
+		_blip_dot(c, cp, 6.0 * k, Color(0.15, 0.62, 1.0))
+		c.draw_circle(cp, 2.2 * k, Color(1, 1, 1, 0.9))
 	if heli != null and not in_heli:
 		var hpp := _clamp_blip(_mp(Vector2(heli.position.x, heli.position.z), o, wo, sc, rot), o, circle_r, bounds)
-		c.draw_rect(Rect2(hpp - Vector2(6, 6) * k, Vector2(12, 12) * k), Color(0.1, 0.12, 0.18))
-		c.draw_rect(Rect2(hpp - Vector2(4, 4) * k, Vector2(8, 8) * k), Color(1.0, 0.6, 0.15))
+		_blip_dot(c, hpp, 6.0 * k, Color(1.0, 0.6, 0.15))
+	if chase != null and chase.heli != null and is_instance_valid(chase.heli):
+		var php := _clamp_blip(_mp(Vector2(chase.heli.position.x, chase.heli.position.z), o, wo, sc, rot), o, circle_r, bounds)
+		_blip_dot(c, php, 7.0 * k, pol)
 
 	var p3 := car.position if in_car else player.position
 	var pp := _mp(Vector2(p3.x, p3.z), o, wo, sc, rot)
 	var yaw := _cur_yaw()
 	var d := Vector2(-sin(yaw), -cos(yaw)).rotated(rot)
 	var perp := Vector2(-d.y, d.x)
-	var tri_o := PackedVector2Array([
-		pp + d * 20.0 * k,
-		pp - d * 12.0 * k + perp * 13.0 * k,
-		pp - d * 12.0 * k - perp * 13.0 * k
-	])
-	c.draw_colored_polygon(tri_o, Color(0.02, 0.02, 0.03))
-	var tri := PackedVector2Array([
-		pp + d * 16.0 * k,
-		pp - d * 9.0 * k + perp * 9.5 * k,
-		pp - d * 9.0 * k - perp * 9.5 * k
-	])
-	c.draw_colored_polygon(tri, Color(0.1, 0.45, 1.0))
+	# مخروط الرؤية
+	var cone := PackedVector2Array([pp])
+	var ccols := PackedColorArray([Color(0.1, 0.5, 1.0, 0.5)])
+	for i in 11:
+		var ang := -0.55 + 1.1 * float(i) / 10.0
+		cone.append(pp + d.rotated(ang) * 82.0 * k)
+		ccols.append(Color(0.1, 0.5, 1.0, 0.0))
+	c.draw_polygon(cone, ccols)
+	# السهم
+	var sh := _arrow_pts(pp + Vector2(1.5, 2.5) * k, d, perp, k * 1.25)
+	c.draw_colored_polygon(sh, Color(0, 0, 0, 0.25))
+	c.draw_colored_polygon(_arrow_pts(pp, d, perp, k * 1.28), Color(1, 1, 1, 1))
+	c.draw_colored_polygon(_arrow_pts(pp, d, perp, k * 0.98), Color(0.08, 0.45, 1.0))
 
 
 func _draw_mini() -> void:
 	var sz := mini.size
 	var ctr := sz * 0.5
+	var rad := sz.x * 0.5
 	var p3 := car.position if in_car else player.position
 	var ppos := Vector2(p3.x, p3.z)
-	var sc := sz.x / MINI_VIEW
+	var sc := sz.x / mini_view
 	var rot := _mini_rot()
-	mini.draw_rect(Rect2(Vector2.ZERO, sz), Color(0.97, 0.97, 0.98))
-	_draw_map_content(mini, ctr, -ppos, sc, 1.0, rot, -1.0, Rect2(Vector2.ZERO, sz), sz.length() / sc * 0.5 + 30.0)
-	# إطار الخريطة
-	mini.draw_style_box(sb_mini, Rect2(Vector2.ZERO, sz))
-	# بوصلة صغيرة (السهم الأحمر = الشمال)
-	var cc := Vector2(34, 34)
-	mini.draw_circle(cc, 22.0, Color(1, 1, 1, 0.95))
-	mini.draw_arc(cc, 22.0, 0.0, TAU, 24, Color(0.16, 0.18, 0.24), 2.5, true)
-	var nd := Vector2(0, -1).rotated(rot)
-	var nperp := Vector2(-nd.y, nd.x)
-	mini.draw_colored_polygon(PackedVector2Array([cc + nd * 15.0, cc - nd * 8.0 + nperp * 8.0, cc - nd * 8.0 - nperp * 8.0]), Color(0.9, 0.15, 0.15))
-	# زر + (اضغط على الخريطة لفتحها)
-	var ec := sz - Vector2(30, 30)
-	mini.draw_circle(ec, 17.0, Color(0.16, 0.18, 0.24, 0.92))
-	mini.draw_line(ec + Vector2(-7, 0), ec + Vector2(7, 0), Color.WHITE, 3.0)
-	mini.draw_line(ec + Vector2(0, -7), ec + Vector2(0, 7), Color.WHITE, 3.0)
+	_draw_map_content(mini, ctr, -ppos, sc, 1.0, rot, rad - 18.0, Rect2(Vector2.ZERO, sz), rad / sc + 45.0)
+
+
+func _draw_mini_top() -> void:
+	var mr := _mini_rect()
+	var ctr := mr.get_center()
+	var rad := mr.size.x * 0.5
+	var rot := _mini_rot()
+	var ring := Color(1, 1, 1, 0.95)
+	if stars > 0 and not dead:
+		ring = Color(0.25, 0.5, 1.0, 0.98) if int(time * 4.0) % 2 == 0 else Color(1.0, 0.25, 0.25, 0.98)
+	# حافة زجاجية
+	mini_top.draw_arc(ctr, rad - 1.5, 0.0, TAU, 128, Color(1, 1, 1, 0.55), 2.0, true)
+	mini_top.draw_arc(ctr, rad + 2.5, 0.0, TAU, 128, ring, 5.0, true)
+	mini_top.draw_arc(ctr, rad + 6.5, 0.0, TAU, 128, Color(0, 0, 0, 0.16), 2.0, true)
+	# علامات الاتجاهات (تدور مع الخريطة)
+	for i in 36:
+		var dir := Vector2(0, -1).rotated(TAU * float(i) / 36.0 + rot)
+		var long := i % 9 == 0
+		var r0 := rad - (13.0 if long else 9.0)
+		mini_top.draw_line(ctr + dir * r0, ctr + dir * (rad - 3.0), Color(0.12, 0.16, 0.24, 0.55 if long else 0.32), 2.0 if long else 1.5, true)
+	var cards := ["N", "E", "S", "W"]
+	for i in 4:
+		var cd := Vector2(0, -1).rotated(float(i) * PI * 0.5 + rot)
+		var cpos := ctr + cd * (rad - 27.0)
+		if i == 0:
+			mini_top.draw_circle(cpos, 14.0, Color(1, 1, 1, 0.95))
+			mini_top.draw_arc(cpos, 14.0, 0.0, TAU, 24, Color(0.9, 0.15, 0.15, 0.9), 2.0, true)
+			_txt(mini_top, cards[i], cpos, 19, Color(0.9, 0.15, 0.15))
+		else:
+			_txt(mini_top, cards[i], cpos, 16, Color(0.12, 0.16, 0.24, 0.75))
+	# زر التكبير
+	var ec := ctr + Vector2(1, 1).normalized() * (rad - 4.0)
+	mini_top.draw_circle(ec + Vector2(0, 2), 19.0, Color(0, 0, 0, 0.2))
+	mini_top.draw_circle(ec, 19.0, Color(0.1, 0.14, 0.22, 0.94))
+	mini_top.draw_arc(ec, 19.0, 0.0, TAU, 28, Color(1, 1, 1, 0.9), 2.0, true)
+	mini_top.draw_line(ec + Vector2(-7, 0), ec + Vector2(7, 0), Color.WHITE, 3.0)
+	mini_top.draw_line(ec + Vector2(0, -7), ec + Vector2(0, 7), Color.WHITE, 3.0)
 
 
 func _draw_big() -> void:
 	var s := _vp()
 	var br := _big_rect()
 	var sc := br.size.x / (MAP_HALF * 2.0)
-	big.draw_rect(Rect2(Vector2.ZERO, s), Color(0, 0, 0, 0.82))
-	big.draw_style_box(sb_map, br.grow(10.0))
-	big.draw_rect(br, Color(0.97, 0.97, 0.98))
+	big.draw_rect(Rect2(Vector2.ZERO, s), Color(0.02, 0.04, 0.08, 0.28))
+	big.draw_style_box(sb_plate, br.grow(10.0))
 	_draw_map_content(big, br.position, Vector2(MAP_HALF, MAP_HALF), sc, 1.7, 0.0, -1.0, br, -1.0)
+	# شارة الشمال
+	var nb := br.position + Vector2(44, 44)
+	big.draw_circle(nb + Vector2(0, 2), 24.0, Color(0, 0, 0, 0.2))
+	big.draw_circle(nb, 24.0, Color(1, 1, 1, 0.97))
+	big.draw_arc(nb, 24.0, 0.0, TAU, 32, Color(0.9, 0.15, 0.15, 0.9), 2.5, true)
+	_txt(big, "N", nb, 26, Color(0.9, 0.15, 0.15))
+	# مقياس 100 متر
+	var bx := br.position.x + 28.0
+	var by := br.end.y - 30.0
+	var bl := 100.0 * sc
+	var dk := Color(0.12, 0.16, 0.24, 0.8)
+	big.draw_line(Vector2(bx, by), Vector2(bx + bl, by), dk, 4.0, true)
+	big.draw_line(Vector2(bx, by - 8.0), Vector2(bx, by + 8.0), dk, 3.0)
+	big.draw_line(Vector2(bx + bl, by - 8.0), Vector2(bx + bl, by + 8.0), dk, 3.0)
+	_txt(big, "100 m", Vector2(bx + bl * 0.5, by - 22.0), 20, dk)
 
 	var cr := _close_rect()
 	big.draw_style_box(sb_btn, cr)
@@ -4113,7 +4236,7 @@ func _draw_big() -> void:
 	_txt(big, "TAP THE MAP", Vector2(lx, 200.0), 40)
 	_txt(big, "TO SET A WAYPOINT", Vector2(lx, 250.0), 28, Color(1, 1, 1, 0.7))
 	if dest_set:
-		_txt(big, "%d m" % int(_route_len()), Vector2(lx, 340.0), 64, Color(0.85, 0.5, 1.0))
+		_txt(big, "%d m" % int(_route_len()), Vector2(lx, 340.0), 64, Color(0.55, 0.82, 1.0))
 
 
 # ---------------------------------------------------------------- map / phone logic
@@ -4131,6 +4254,7 @@ func _clear_touch_ids() -> void:
 func _set_map(open: bool) -> void:
 	map_open = open
 	big.visible = open
+	big_blur.visible = open
 	if open:
 		_clear_touch_ids()
 
@@ -4314,7 +4438,7 @@ func _input(event: InputEvent) -> void:
 			if near_trunk and not in_car and p.distance_to(_trunk_center()) < 80.0:
 				_scene_start(3)
 				return
-			if _mini_rect().has_point(p):
+			if p.distance_to(_mini_rect().get_center()) < MINI_W * 0.5 + 12.0:
 				_set_map(true)
 				return
 			if p.distance_to(_phone_btn_center()) < 70.0:
