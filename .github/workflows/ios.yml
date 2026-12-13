@@ -87,5 +87,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 3
           name: ASHFALL-ipa
           path: ASHFALL.ipa
