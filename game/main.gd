@@ -13,7 +13,7 @@ const CAR_GLB_YAW := PI
 const POLICE_GLB_PATH := "res://game/police.glb"
 const POLICE_GLB_YAW := PI
 const OFFICER_GLB_PATH := "res://game/peds/officer.glb"
-const PED_GLB_COUNT := 16
+const PED_GLB_COUNT := 8
 const PED_GLB_YAW := PI
 const WEAPON_GLB_DIR := "res://game/weapons/"
 const WEAPON_GLB_YAW := 0.0
@@ -165,7 +165,7 @@ class ArmIK extends SkeletonModifier3D:
 			var role := ""
 			if l.contains("forearm") or l.contains("lowerarm") or l.contains("fore_arm"):
 				role = "f"
-			elif l.contains("hand"):
+			elif l.contains("hand") or l.contains("wrist"):
 				role = "h"
 			elif l.contains("upleg") or l.contains("thigh") or l.contains("upperleg"):
 				role = "t"
@@ -341,6 +341,9 @@ class Ped extends CharacterBody3D:
 	var a_walk := ""
 	var a_run := ""
 	var a_idle := ""
+	var a_jog := ""
+	var a_aim := ""
+	var sabak := false   # character built with Sabak Engine: ships its own clips
 	var a_cur := ""
 	var anim_ok := false
 	var ckey := ""
@@ -1206,7 +1209,7 @@ func _find_hand_bone(sk: Skeleton3D) -> String:
 	for i in sk.get_bone_count():
 		var n := sk.get_bone_name(i)
 		var l := n.to_lower()
-		if not l.contains("hand"):
+		if not (l.contains("hand") or l.begins_with("wrist")):
 			continue
 		if l.contains("thumb") or l.contains("index") or l.contains("middle") or l.contains("ring") or l.contains("pinky") or l.contains("finger"):
 			continue
@@ -1531,6 +1534,9 @@ func _setup_anim(p: Ped, root: Node3D, ckey: String) -> void:
 		root.add_child(p.anim)
 	if p.anim == null:
 		return
+	if sk != null and p.anim.has_animation("ash_walk"):
+		_setup_sabak(p, sk)
+		return
 	p.a_walk = _find_anim(p.anim, ["walk"])
 	p.a_run = _find_anim(p.anim, ["run", "sprint", "jog"])
 	p.a_idle = _find_anim(p.anim, ["idle", "stand"])
@@ -1561,6 +1567,63 @@ func _setup_anim(p: Ped, root: Node3D, ckey: String) -> void:
 			_give_gun(p, sk)
 
 
+# Sabak characters: clips are already authored on their own skeleton, so no retargeting
+const SABAK_WALK_SPEED := 1.6   # m/s each clip was built for (measured by the engine)
+const SABAK_JOG_SPEED := 3.3
+const SABAK_RUN_SPEED := 6.0
+
+
+func _setup_sabak(p: Ped, sk: Skeleton3D) -> void:
+	p.sabak = true
+	p.a_walk = "ash_walk"
+	p.a_jog = "ash_jog"
+	p.a_run = "ash_run"
+	p.a_idle = "idle_calm"
+	p.a_aim = "aim_pistol"
+	for n in [p.a_walk, p.a_jog, p.a_run, p.a_idle, p.a_aim]:
+		_set_loop(p.anim, n)
+	p.anim_ok = true
+	var ik := ArmIK.new()
+	sk.add_child(ik)
+	ik.setup(sk)
+	p.ik = ik
+	if p is Officer:
+		_give_gun(p, sk)
+	# desynchronise the crowd
+	p.anim.play(p.a_idle)
+	p.anim.seek(randf() * 2.0, true)
+
+
+# picks the gait that matches the ground speed and scales playback so feet do not slide
+func _sabak_move(p: Ped, spd: float) -> void:
+	var want := p.a_walk
+	var ref := SABAK_WALK_SPEED
+	if spd > 4.6:
+		want = p.a_run
+		ref = SABAK_RUN_SPEED
+	elif spd > 2.4:
+		want = p.a_jog
+		ref = SABAK_JOG_SPEED
+	_ped_play(p, want)
+	p.anim.speed_scale = spd / ref
+
+
+# model-space rotation of a bone at the start of a clip
+func _clip_bone_rot(clip: Animation, sk: Skeleton3D, bone: int) -> Quaternion:
+	var out := Quaternion.IDENTITY
+	var i := bone
+	while i >= 0:
+		var local := sk.get_bone_rest(i).basis.orthonormalized().get_rotation_quaternion()
+		for t in clip.get_track_count():
+			var path := clip.track_get_path(t)
+			if clip.track_get_type(t) == Animation.TYPE_ROTATION_3D and path.get_subname_count() > 0 and String(path.get_subname(0)) == sk.get_bone_name(i):
+				local = clip.rotation_track_interpolate(t, 0.0)
+				break
+		out = local * out
+		i = sk.get_bone_parent(i)
+	return out.normalized()
+
+
 func _give_gun(p: Ped, sk: Skeleton3D) -> void:
 	var hb := _find_hand_bone(sk)
 	if hb == "":
@@ -1571,11 +1634,21 @@ func _give_gun(p: Ped, sk: Skeleton3D) -> void:
 	var holder := Node3D.new()
 	holder.rotation_degrees = Vector3(90, 0, 0)
 	att.add_child(holder)
-	var mi := MeshInstance3D.new()
-	mi.mesh = _boxm(Vector3(0.05, 0.12, 0.22))
-	mi.position = Vector3(0, 0, -0.1)
-	mi.material_override = _mat(Color(0.07, 0.07, 0.09))
-	holder.add_child(mi)
+	if p.sabak and p.anim != null:
+		# keep the barrel level and pointing forward in the aim pose (model space +Z).
+		# The character is not in the tree yet, so the pose is read from the clip tracks.
+		var hinv := _clip_bone_rot(p.anim.get_animation(p.a_aim), sk, sk.find_bone(hb)).inverse()
+		holder.basis = Basis.looking_at(hinv * Vector3(0, 0, 1), hinv * Vector3.UP)
+		holder.position = hinv * Vector3(0, 0.03, 0.05)
+	# slide + grip, so it reads as a pistol
+	var gm := _mat(Color(0.07, 0.07, 0.09))
+	for part in [[Vector3(0.032, 0.042, 0.19), Vector3(0, 0.02, -0.075), 0.0], [Vector3(0.028, 0.095, 0.042), Vector3(0, -0.035, 0.0), -14.0]]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _boxm(part[0])
+		mi.position = part[1]
+		mi.rotation_degrees.x = part[2]
+		mi.material_override = gm
+		holder.add_child(mi)
 	p.prop = holder
 	p.prop_par = att
 
@@ -2485,7 +2558,7 @@ func _actors(delta: float) -> void:
 		ik.swing = clampf(spd_est / MAX_SPEED, 0.12, 1.0)
 		ik.phase = p.walk_t
 		var tr := 0.0
-		if aiming:
+		if aiming and not (p.sabak and not off.moving):
 			var tgt := car.position if in_car else player.position
 			var chest := p.position + Vector3(0, 1.4, 0)
 			ik.aim_dir = (tgt + Vector3(0, 1.1, 0) - chest).normalized()
@@ -2857,8 +2930,11 @@ func _update_peds(delta: float) -> void:
 			p.b_iz = pick.y
 		_place_ped(p)
 		if p.anim != null:
-			_ped_play(p, p.a_run if p.panic > 0.0 else p.a_walk)
-			p.anim.speed_scale = 1.0 if spd < 3.0 else 1.3
+			if p.sabak:
+				_sabak_move(p, spd)
+			else:
+				_ped_play(p, p.a_run if p.panic > 0.0 else p.a_walk)
+				p.anim.speed_scale = 1.0 if spd < 3.0 else 1.3
 		elif p.leg_l != null:
 			p.walk_t += delta * spd * 2.2
 			var sw := sin(p.walk_t) * (0.5 if spd < 3.0 else 0.9)
@@ -3081,6 +3157,13 @@ func _update_officers(delta: float) -> void:
 
 
 func _animate_officer(o: Officer, delta: float, spd: float) -> void:
+	if o.anim != null and o.sabak:
+		if o.moving:
+			_sabak_move(o, spd)
+		else:
+			o.anim.speed_scale = 1.0
+			_ped_play(o, o.a_aim if o.aiming else o.a_idle)
+		return
 	if o.anim != null:
 		var A := o.anims
 		var want := ""
@@ -5313,7 +5396,10 @@ func _update_puppets(delta: float) -> void:
 					p.anim.stop()
 			p.rotation.x = lerpf(p.rotation.x, -PI * 0.5, 1.0 - exp(-8.0 * delta))
 		elif p.anim != null:
-			_ped_play(p, p.a_run if (p.pflags & 2) != 0 else p.a_walk)
+			if p.sabak:
+				_sabak_move(p, 5.8 if (p.pflags & 2) != 0 else 1.7)
+			else:
+				_ped_play(p, p.a_run if (p.pflags & 2) != 0 else p.a_walk)
 
 
 func _get_remote(id: int) -> RemotePed:
@@ -5377,6 +5463,13 @@ func _update_remotes(delta: float) -> void:
 				r.a_cur = ""
 		else:
 			r.rotation.x = lerpf(r.rotation.x, 0.0, k)
+			if r.sabak:
+				if r.spd > 0.6:
+					_sabak_move(r, r.spd)
+				else:
+					r.anim.speed_scale = 1.0
+					_ped_play(r, r.a_idle)
+				continue
 			var want := r.a_idle
 			if r.spd > RUN_SPEED:
 				want = r.a_run
