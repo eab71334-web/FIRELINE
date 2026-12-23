@@ -15,8 +15,6 @@ const POLICE_GLB_YAW := PI
 const OFFICER_GLB_PATH := "res://game/peds/officer.glb"
 const PED_GLB_COUNT := 8
 const PED_GLB_YAW := PI
-const WEAPON_GLB_DIR := "res://game/weapons/"
-const WEAPON_GLB_YAW := 0.0
 const BULLET_DIR := "res://game/bullets/"
 const BULLET_GLB_YAW := 0.0
 const BULLET_GLB_SPEED := 90.0
@@ -78,15 +76,26 @@ const WEAPONS := [
 # kz/kr = recoil kick back / muzzle rise. Tweak these numbers to fine-tune the hold.
 const HOLD := [
 	{},
-	{"pos": Vector3(-0.12, -0.10, 0.50), "rg": Vector3(0.0, -0.04, 0.01), "lg": Vector3(-0.012, -0.085, -0.02), "pe": 0.35, "kz": 0.09, "kr": 0.16},
-	{"pos": Vector3(-0.08, -0.12, 0.36), "rg": Vector3(0.0, -0.045, 0.02), "lg": Vector3(0.0, -0.075, -0.17), "pe": 0.45, "kz": 0.03, "kr": 0.05},
-	{"pos": Vector3(-0.06, -0.10, 0.30), "rg": Vector3(0.0, -0.04, 0.03), "lg": Vector3(0.0, -0.065, -0.30), "pe": 0.50, "kz": 0.14, "kr": 0.22},
-	{"pos": Vector3(-0.10, -0.06, 0.18), "rg": Vector3(0.0, -0.045, 0.03), "lg": Vector3(0.0, -0.06, -0.30), "pe": 0.80, "kz": 0.05, "kr": 0.08},
+	{"pos": Vector3(-0.13, 0.03, 0.50), "pe": 0.35, "blade": -0.08},
+	{"pos": Vector3(-0.07, -0.04, 0.30), "pe": 0.55, "blade": -0.26},
+	{"pos": Vector3(-0.05, -0.05, 0.34), "pe": 0.65, "blade": -0.42},
+	{"pos": Vector3(-0.06, -0.01, 0.29), "pe": 0.75, "blade": -0.38},
 ]
+# Hands on the weapon (weapon space): f = wrist->knuckles, n = palm normal, at = wrist offset from the grip marker.
+const GRIP_R := {"f": Vector3(0.0, -0.25, -1.0), "n": Vector3(-1.0, 0.0, 0.0), "at": Vector3(0.033, 0.014, 0.056)}
+const GRIP_L_PISTOL := {"f": Vector3(0.30, -0.35, -1.0), "n": Vector3(1.0, 0.1, 0.0), "at": Vector3(-0.052, 0.012, 0.052)}
+const GRIP_L_LONG := {"f": Vector3(1.0, 0.12, -0.50), "n": Vector3(0.0, 1.0, 0.0), "at": Vector3(-0.056, -0.034, 0.028)}
+# finger curl in degrees: thumb, index, middle, ring, pinky (three joints each)
+const CURL_R := [[8, 18, 20], [20, 50, 36], [68, 82, 52], [72, 84, 52], [76, 84, 52]]
+const CURL_FIRE := [[0, 0, 0], [10, 18, 12], [3, 3, 0], [3, 3, 0], [3, 3, 0]]
+const CURL_L_PISTOL := [[0, 8, 8], [52, 68, 40], [58, 72, 45], [62, 74, 45], [66, 74, 45]]
+const CURL_L_LONG := [[4, 12, 12], [58, 66, 40], [64, 72, 44], [68, 74, 46], [70, 74, 46]]
+const CURL_L_HOLD := [[12, 22, 22], [30, 45, 30], [42, 55, 35], [50, 60, 38], [56, 62, 40]]
+const CAM_KICK := [0.0, 0.011, 0.005, 0.034, 0.008]
 const MAG_SIZE := [0, 12, 30, 6, 30]
 const DEFAULT_RES := [0, 60, 180, 24, 120]
 const RECOIL := [0.0, 0.035, 0.012, 0.06, 0.02]
-const FLASH_SIZE := [0.0, 0.8, 1.0, 1.5, 1.2]
+const FLASH_SIZE := [0.0, 0.5, 0.55, 0.9, 0.65]
 const TRACER_COL := [Color.WHITE, Color(1.0, 0.85, 0.45), Color(1.0, 0.7, 0.3), Color(1.0, 0.9, 0.6), Color(1.0, 0.95, 0.7)]
 
 
@@ -124,6 +133,18 @@ class ArmIK extends SkeletonModifier3D:
 	var tgt_l := Vector3.ZERO
 	var pole_r := Vector3.DOWN
 	var pole_l := Vector3.DOWN
+	var grip_r := 0.0
+	var grip_l := 0.0
+	var hand_f_r := Vector3.FORWARD
+	var hand_n_r := Vector3.DOWN
+	var hand_f_l := Vector3.FORWARD
+	var hand_n_l := Vector3.DOWN
+	var curl_r: Array = []
+	var curl_l: Array = []
+	var fingers := [{}, {}]
+	var b_spine := -1
+	var torso_yaw := 0.0
+	var torso_pitch := 0.0
 
 	func _assign_bone(is_right: bool, role: String, i: int) -> void:
 		if is_right:
@@ -144,7 +165,23 @@ class ArmIK extends SkeletonModifier3D:
 	func setup(sk: Skeleton3D) -> void:
 		var re := RegEx.new()
 		re.compile("[_.]\\d{3}$")
+		var fre := RegEx.new()
+		fre.compile("(thumb|index|middle|ring|pinky)_?0?([123])(\\D|$)")
+		var sre := RegEx.new()
+		sre.compile("finger([1-5])[-_]([123])")
 		for i in sk.get_bone_count():
+			var raw := sk.get_bone_name(i).to_lower()
+			var side_i := 0 if (raw.contains("right") or raw.ends_with("_r") or raw.ends_with(".r")) else 1
+			var fm := fre.search(raw)
+			if fm != null:
+				var fi: int = ["thumb", "index", "middle", "ring", "pinky"].find(fm.get_string(1))
+				fingers[side_i][fi * 3 + int(fm.get_string(2)) - 1] = i
+			else:
+				var sm := sre.search(raw)
+				if sm != null:
+					fingers[side_i][(int(sm.get_string(1)) - 1) * 3 + int(sm.get_string(2)) - 1] = i
+			if raw.contains("spine"):
+				b_spine = i
 			var l := re.sub(sk.get_bone_name(i).to_lower(), "")
 			if l.contains("thumb") or l.contains("index") or l.contains("middle") or l.contains("ring") or l.contains("pinky") or l.contains("finger"):
 				continue
@@ -192,6 +229,9 @@ class ArmIK extends SkeletonModifier3D:
 		if sk == null:
 			return
 		if ok:
+			if b_spine >= 0 and (absf(torso_yaw) > 0.001 or absf(torso_pitch) > 0.001):
+				var binv := sk.global_transform.basis.inverse()
+				_turn(sk, b_spine, (binv * Vector3.UP).normalized(), torso_yaw, (binv * side).normalized(), torso_pitch)
 			if rmode == 5:
 				_arm_ik(sk, b_ur, b_fr, b_hr, tgt_r, pole_r, rw)
 			else:
@@ -200,10 +240,64 @@ class ArmIK extends SkeletonModifier3D:
 				_arm_ik(sk, b_ul, b_fl, b_hl, tgt_l, pole_l, lw)
 			else:
 				_arm(sk, b_ul, b_fl, b_hl, lmode, lw, true)
+		if ok and rmode == 5 and grip_r > 0.01:
+			_grip(sk, true, b_fr, b_hr, hand_f_r, hand_n_r, curl_r, grip_r * rw)
+		if ok and lmode == 5 and grip_l > 0.01:
+			_grip(sk, false, b_fl, b_hl, hand_f_l, hand_n_l, curl_l, grip_l * lw)
 		if legs_ok and leg_w > 0.01:
 			_leg(sk, b_tr, b_cr, b_pr, phase, leg_w)
 			_leg(sk, b_tl, b_cl, b_pl, phase + PI, leg_w)
 		_head(sk)
+
+	func _frame(f: Vector3, n: Vector3) -> Basis:
+		var x := f.normalized()
+		var y := (n - x * n.dot(x)).normalized()
+		return Basis(x, y, x.cross(y))
+
+	# turn the whole hand to the grip, share the twist with the forearm, then wrap the fingers
+	func _grip(sk: Skeleton3D, right: bool, bf: int, bh: int, f_w: Vector3, n_w: Vector3, curl: Array, w: float) -> void:
+		var fg: Dictionary = fingers[0 if right else 1]
+		if not (fg.has(3) and fg.has(6) and fg.has(12)) or curl.is_empty():
+			return
+		var hr := sk.get_bone_global_rest(bh)
+		var f0: Vector3 = (sk.get_bone_global_rest(fg[6]).origin - hr.origin).normalized()
+		var across: Vector3 = (sk.get_bone_global_rest(fg[3]).origin - sk.get_bone_global_rest(fg[12]).origin).normalized()
+		var n0 := (across.cross(f0) if right else f0.cross(across)).normalized()
+		var inv := sk.global_transform.basis.orthonormalized().inverse()
+		var rot := _frame(inv * f_w, inv * n_w) * _frame(f0, n0).inverse()
+		var want := (rot * hr.basis.orthonormalized()).orthonormalized()
+		var hand := sk.get_bone_global_pose(bh)
+		var fore := sk.get_bone_global_pose(bf)
+		var axis := (hand.origin - fore.origin).normalized()
+		var dq := Quaternion(want * hand.basis.orthonormalized().inverse())
+		var proj := axis * Vector3(dq.x, dq.y, dq.z).dot(axis)
+		var tw := Quaternion(proj.x, proj.y, proj.z, dq.w)
+		if tw.length() > 0.001:
+			tw = tw.normalized()
+			var ang := wrapf(2.0 * atan2(Vector3(tw.x, tw.y, tw.z).dot(axis), tw.w), -PI, PI)
+			var fsc := fore.basis.get_scale()
+			var fb := Basis(axis, ang * 0.55 * w) * fore.basis.orthonormalized()
+			fore.basis = Basis(fb.x * fsc.x, fb.y * fsc.y, fb.z * fsc.z)
+			sk.set_bone_global_pose(bf, fore)
+		hand = sk.get_bone_global_pose(bh)
+		var sc := hand.basis.get_scale()
+		var hb := hand.basis.orthonormalized().slerp(want, w)
+		hand.basis = Basis(hb.x * sc.x, hb.y * sc.y, hb.z * sc.z)
+		sk.set_bone_global_pose(bh, hand)
+		for k in fg:
+			var bone: int = fg[k]
+			var fi: int = k / 3
+			var j: int = k % 3
+			var g := sk.get_bone_global_rest(bone)
+			var kids := sk.get_bone_children(bone)
+			var dir: Vector3 = (sk.get_bone_global_rest(kids[0]).origin - g.origin).normalized() if kids.size() > 0 else f0
+			var ax := dir.cross(n0).normalized()
+			if ax.length() < 0.5:
+				continue
+			var q := sk.get_bone_rest(bone).basis.get_rotation_quaternion()
+			var local_ax: Vector3 = (g.basis.orthonormalized().inverse() * ax).normalized()
+			var tq := q * Quaternion(local_ax, deg_to_rad(float(curl[fi][j])))
+			sk.set_bone_pose_rotation(bone, sk.get_bone_pose_rotation(bone).slerp(tq, w))
 
 	func _head(sk: Skeleton3D) -> void:
 		if head_w <= 0.01 or b_head < 0:
@@ -523,6 +617,8 @@ var reload_t := 0.0
 var aim_t := 0.0
 var punch_t := 0.0
 var shot_count := 0
+var cam_kick := 0.0
+var case_t := -1.0
 
 var peds: Array[Ped] = []
 var cops: Array[Cop] = []
@@ -544,7 +640,6 @@ var flash_cone: CylinderMesh
 var flash_core: SphereMesh
 var spark_mesh: SphereMesh
 var smoke_mesh: SphereMesh
-var casing_mesh: BoxMesh
 
 var sfx := {}
 var engine_snd: AudioStreamPlayer
@@ -1008,7 +1103,6 @@ func _init_assets() -> void:
 	flash_core = _spherem(0.07)
 	spark_mesh = _spherem(0.022)
 	smoke_mesh = _spherem(0.07)
-	casing_mesh = _boxm(Vector3(0.016, 0.016, 0.055))
 
 	ped_torso_mesh = _boxm(Vector3(0.42, 0.6, 0.24))
 	ped_head_mesh = _spherem(0.13)
@@ -1639,16 +1733,8 @@ func _give_gun(p: Ped, sk: Skeleton3D) -> void:
 		# The character is not in the tree yet, so the pose is read from the clip tracks.
 		var hinv := _clip_bone_rot(p.anim.get_animation(p.a_aim), sk, sk.find_bone(hb)).inverse()
 		holder.basis = Basis.looking_at(hinv * Vector3(0, 0, 1), hinv * Vector3.UP)
-		holder.position = hinv * Vector3(0, 0.03, 0.05)
-	# slide + grip, so it reads as a pistol
-	var gm := _mat(Color(0.07, 0.07, 0.09))
-	for part in [[Vector3(0.032, 0.042, 0.19), Vector3(0, 0.02, -0.075), 0.0], [Vector3(0.028, 0.095, 0.042), Vector3(0, -0.035, 0.0), -14.0]]:
-		var mi := MeshInstance3D.new()
-		mi.mesh = _boxm(part[0])
-		mi.position = part[1]
-		mi.rotation_degrees.x = part[2]
-		mi.material_override = gm
-		holder.add_child(mi)
+		holder.position = hinv * Vector3(0.03, 0.0, 0.07)
+	holder.add_child(WeaponRig.make(1))
 	p.prop = holder
 	p.prop_par = att
 
@@ -2004,10 +2090,14 @@ func _tracer(from: Vector3, to: Vector3, widx: int, player_shot: bool) -> void:
 		spd = BULLET_GLB_SPEED
 	else:
 		var m := MeshInstance3D.new()
-		m.mesh = _boxm(Vector3(0.03, 0.03, 1.2 if widx != 3 else 0.7))
+		m.mesh = _boxm(Vector3(0.012, 0.012, 1.2 if widx != 3 else 0.6))
 		m.material_override = tracer_mats[widx] if player_shot else tr_mat_c
 		m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi = m
+		if player_shot and widx > 0 and widx != 3:
+			var head := WeaponRig.ammo("round_" + String(WeaponRig.CASE[widx]))
+			head.position.z = -0.62
+			m.add_child(head)
 	add_child(mi)
 	mi.global_position = from
 	var up := Vector3.UP
@@ -2038,6 +2128,19 @@ func _muzzle_flash(pos: Vector3, dir: Vector3, size: float) -> void:
 	core.material_override = flash_mat
 	core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	n.add_child(core)
+	for k in 3:
+		var blade := MeshInstance3D.new()
+		blade.mesh = _boxm(Vector3(0.012, 0.16, 0.05))
+		blade.material_override = flash_mat
+		blade.rotation_degrees.z = 60.0 * k + randf_range(-15, 15)
+		blade.position.z = -0.05
+		blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		n.add_child(blade)
+	var lamp := OmniLight3D.new()
+	lamp.light_color = Color(1.0, 0.72, 0.35)
+	lamp.light_energy = 2.0
+	lamp.omni_range = 6.0
+	n.add_child(lamp)
 	_fx_add(n, 0.05)
 
 
@@ -2056,15 +2159,16 @@ func _smoke(pos: Vector3, dir: Vector3, size: float, alpha: float) -> void:
 	_fx_add(mi, 0.7, size * 3.0, dir * 0.8 + Vector3(0, 0.5, 0), 0.0, m, alpha)
 
 
-func _eject_casing(pos: Vector3) -> void:
-	var mi := MeshInstance3D.new()
-	mi.mesh = casing_mesh
-	mi.material_override = brass_mat
-	add_child(mi)
-	mi.global_position = pos
-	var right := Vector3(cos(cam_yaw), 0, -sin(cam_yaw))
-	var v := right * randf_range(1.5, 3.0) + Vector3(0, randf_range(2.0, 3.5), 0)
-	_fx_add(mi, 1.5, 0.0, v, 14.0, null, 1.0, Vector3(randf_range(-20, 20), randf_range(-20, 20), randf_range(-20, 20)), true)
+func _eject_case() -> void:
+	if cur_weapon < 1 or gun_node == null:
+		return
+	var rig := gun_visuals[cur_weapon] as WeaponRig
+	var xf := gun_node.global_transform
+	var case := WeaponRig.ammo("case_" + String(WeaponRig.CASE[cur_weapon]))
+	add_child(case)
+	case.global_transform = Transform3D(xf.basis.orthonormalized().scaled(Vector3.ONE * 1.3), xf * rig.mark("eject"))
+	var v := xf.basis.x * randf_range(1.3, 2.3) + Vector3(0, randf_range(1.4, 2.4), 0) + xf.basis.z * randf_range(0.2, 0.8)
+	_fx_add(case, 1.6, 0.0, v, 12.0, null, 1.0, Vector3(randf_range(-18, 18), randf_range(-18, 18), randf_range(-18, 18)), true)
 
 
 func _impact(pos: Vector3, normal: Vector3, soft: bool) -> void:
@@ -2405,14 +2509,9 @@ func _attach_holdables() -> void:
 	gun_node.add_child(gun_mesh)
 	gun_visuals.append(null)
 	for i in range(1, WEAPONS.size()):
-		var w: Dictionary = WEAPONS[i]
-		var l := float(w["len"])
-		var path := WEAPON_GLB_DIR + String(WEAPON_FILES[i]) + ".glb"
-		var gv := _fit_glb(path, WEAPON_GLB_YAW, l, false, false)
-		if gv != null:
-			gv.position = Vector3(0, 0, -l * 0.3)
-			gv.visible = false
-			gun_node.add_child(gv)
+		var gv := WeaponRig.make(i)
+		gv.visible = false
+		gun_node.add_child(gv)
 		gun_visuals.append(gv)
 
 	phone_node = Node3D.new()
@@ -2461,6 +2560,11 @@ func _update_player_ik(delta: float) -> void:
 	else:
 		ik_phase += delta * TAU * (0.8 + speed * 0.2)
 	player_ik.phase = ik_phase
+	player_ik.grip_r = 0.0
+	player_ik.grip_l = 0.0
+	if not armed:
+		player_ik.torso_yaw = lerpf(player_ik.torso_yaw, 0.0, 1.0 - exp(-10.0 * delta))
+		player_ik.torso_pitch = 0.0
 
 	var tr := 0.0
 	var tl := 0.0
@@ -2472,6 +2576,8 @@ func _update_player_ik(delta: float) -> void:
 		player_ik.rmode = 5
 		player_ik.lmode = 5
 	elif armed:
+		# the body squares up to where the camera aims
+		model.rotation.y = cam_yaw if fp_view else lerp_angle(model.rotation.y, cam_yaw, 1.0 - exp(-12.0 * delta))
 		var shoulder := player.position + Vector3(0, 1.4, 0)
 		var d := _aim_point(60.0) - shoulder
 		if d.length() > 1.0:
@@ -3488,6 +3594,7 @@ func _set_weapon(i: int, show: bool = true) -> void:
 	reloading = false
 	reload_t = 0.0
 	fire_cd = 0.2
+	case_t = -1.0
 	gun_mesh.visible = false
 	for v in gun_visuals:
 		if v != null:
@@ -3542,7 +3649,12 @@ func _assist_target(origin: Vector3, dir: Vector3, maxd: float, cone: float) -> 
 
 func _try_fire(delta: float) -> void:
 	fire_cd -= delta
+	if case_t > 0.0:
+		case_t -= delta
+		if case_t <= 0.0:
+			_eject_case()
 	if reloading:
+		aim_t = maxf(aim_t, 0.5)
 		reload_t -= delta
 		if reload_t <= 0.0:
 			reloading = false
@@ -3568,7 +3680,7 @@ func _try_fire(delta: float) -> void:
 	if cur_weapon > 0 and ammo_mag[cur_weapon] <= 0:
 		if ammo_res[cur_weapon] > 0:
 			reloading = true
-			reload_t = 1.3
+			reload_t = float(WeaponRig.RELOAD_T[cur_weapon])
 			_sfx3d("reload", player.position, -4.0)
 		fire_cd = 0.3
 		return
@@ -3599,11 +3711,17 @@ func _try_fire(delta: float) -> void:
 	recoil += float(RECOIL[cur_weapon])
 	_alarm(player.position, 30.0)
 
-	var muzzle := gun_node.global_transform * Vector3(0, 0, -float(w["len"]) * 0.7)
-	_muzzle_flash(muzzle, dir, float(FLASH_SIZE[cur_weapon]))
+	var rig := gun_visuals[cur_weapon] as WeaponRig
+	var muzzle := gun_node.global_transform * rig.mark("muzzle")
+	rig.fire(ammo_mag[cur_weapon] <= 0)
+	cam_kick += float(CAM_KICK[cur_weapon])
+	_muzzle_flash(muzzle, -gun_node.global_transform.basis.z, float(FLASH_SIZE[cur_weapon]))
 	_sfx3d(String(WEAPON_FILES[cur_weapon]), muzzle, 0.0, randf_range(0.95, 1.05), 200.0)
-	if cur_weapon != 2 or shot_count % 2 == 0:
-		_eject_casing(muzzle)
+	# the pump gun throws its shell when the action is racked
+	if cur_weapon == 3:
+		case_t = 0.38
+	else:
+		_eject_case()
 	if cur_weapon != 2 or shot_count % 3 == 0:
 		_smoke(muzzle, dir, 0.05, 0.35)
 
@@ -3612,7 +3730,7 @@ func _try_fire(delta: float) -> void:
 		_bullet(origin + dir * 0.6, (dir + jitter).normalized(), rng, float(w["dmg"]), muzzle)
 	if ammo_mag[cur_weapon] <= 0 and ammo_res[cur_weapon] > 0:
 		reloading = true
-		reload_t = 1.3
+		reload_t = float(WeaponRig.RELOAD_T[cur_weapon])
 		_sfx3d("reload", player.position, -4.0)
 
 
@@ -4931,6 +5049,8 @@ func _update_camera(delta: float) -> void:
 		cam_look = tgt
 	cam.position = cam.position.lerp(desired, 1.0 - exp(-kf * delta))
 	cam.look_at(cam_look)
+	cam.rotate_object_local(Vector3.RIGHT, cam_kick)
+	cam_kick *= exp(-11.0 * delta)
 
 	var fov_t := 68.0 + run_f * 10.0 - 14.0 * aim_blend
 	if in_car:
@@ -6180,6 +6300,9 @@ func _draw_mission(s: Vector2) -> void:
 func _hold_pose(_delta: float) -> bool:
 	if player_ik == null or not player_ik.ok or char_skeleton == null or not gun_free or cur_weapon < 1:
 		return false
+	var rig := gun_visuals[cur_weapon] as WeaponRig
+	if rig == null:
+		return false
 	var sk := char_skeleton
 	var ik := player_ik
 	var fw := ik.aim_dir.normalized()
@@ -6190,34 +6313,81 @@ func _hold_pose(_delta: float) -> bool:
 	var up := rt.cross(fw).normalized()
 	var gb := Basis(rt, up, -fw)
 	var hold: Dictionary = HOLD[cur_weapon]
+	var rload := 0.0
+	var rhand: Array = []
+	if reloading:
+		rig.reload_p = clampf(1.0 - reload_t / float(WeaponRig.RELOAD_T[cur_weapon]), 0.0, 1.0)
+		rhand = rig.reload_hand()
+		rload = smoothstep(0.0, 0.15, rig.reload_p) * (1.0 - smoothstep(0.85, 1.0, rig.reload_p))
+	else:
+		rig.reload_p = -1.0
+	# bladed stance for long guns; the chest rocks back with each shot
+	var blade := float(hold["blade"])
+	ik.torso_yaw = lerpf(ik.torso_yaw, blade, 0.2)
+	ik.torso_pitch = rig.rise * 0.22
 	var rsh := ik.joint_world(sk, ik.b_ur)
 	var lsh := ik.joint_world(sk, ik.b_ul)
-	var rreach := ik.reach_world(sk, ik.b_ur, ik.b_fr, ik.b_hr) * 0.97
-	var lreach := ik.reach_world(sk, ik.b_ul, ik.b_fl, ik.b_hl) * 0.97
+	var mid := (rsh + lsh) * 0.5
+	rsh = mid + (rsh - mid).rotated(Vector3.UP, blade)
+	lsh = mid + (lsh - mid).rotated(Vector3.UP, blade)
+	var rreach := ik.reach_world(sk, ik.b_ur, ik.b_fr, ik.b_hr) * 0.98
+	var lreach := ik.reach_world(sk, ik.b_ul, ik.b_fl, ik.b_hl) * 0.98
 	var off: Vector3 = hold["pos"]
-	var rgl: Vector3 = hold["rg"]
-	var lgl: Vector3 = hold["lg"]
-	var kick := clampf(fire_anim_t / 0.3, 0.0, 1.0)
-	kick *= kick
 	var sway := sin(time * 1.7) * 0.004
 	var bob := 0.0
 	if speed > 0.5:
 		bob = sin(ik_phase * 2.0) * 0.012 * clampf(speed / MAX_SPEED, 0.0, 1.0)
-	gb = Basis(rt, kick * float(hold["kr"])) * gb
-	var origin := rsh + rt * off.x + up * (off.y + bob + sway) + fw * (off.z - kick * float(hold["kz"]))
+	# reload: cant the weapon and bring it in
+	gb = Basis(fw, -0.45 * rload) * Basis(rt, rig.rise + 0.16 * rload) * Basis(up, rig.yaw * 0.4) * gb
+	gb = Basis(gb.z, rig.roll * 0.5) * gb
+	var origin := rsh + rt * off.x + up * (off.y + bob + sway) + fw * (off.z - rig.back - 0.09 * rload)
+
+	var rf: Vector3 = (GRIP_R["f"] as Vector3).normalized()
+	var rn: Vector3 = GRIP_R["n"]
+	var wr: Vector3 = rig.mark("grip_r") + (GRIP_R["at"] as Vector3)
+	var lgrip: Dictionary = GRIP_L_PISTOL if cur_weapon == 1 else GRIP_L_LONG
+	var lf: Vector3 = (lgrip["f"] as Vector3).normalized()
+	var ln: Vector3 = lgrip["n"]
+	var lat: Vector3 = lgrip["at"]
+	var wl: Vector3 = rig.mark("grip_l") + lat
+	var lcurl: Array = CURL_L_PISTOL if cur_weapon == 1 else CURL_L_LONG
+	if cur_weapon == 3:
+		wl.z += rig.pump_pos()
+	if reloading:
+		var w := float(rhand[1])
+		var hp: Vector3 = rhand[0]
+		var f2 := Vector3(0.6, 0.3, -0.75).normalized()
+		wl = wl.lerp(hp - f2 * 0.055 + Vector3(-0.012, -0.03, 0.0), w)
+		lf = lf.slerp(f2, w)
+		ln = ln.normalized().slerp(Vector3.UP, w)
+		if w > 0.5:
+			lcurl = CURL_L_HOLD
 	for it in 6:
-		var tgr := origin + gb * rgl
-		var tgl := origin + gb * lgl
-		var over := maxf(tgr.distance_to(rsh) - rreach, tgl.distance_to(lsh) - lreach)
+		var over := maxf((origin + gb * wr).distance_to(rsh) - rreach, (origin + gb * wl).distance_to(lsh) - lreach)
 		if over <= 0.0:
 			break
-		origin -= fw * minf(over, 0.06)
+		origin -= fw * minf(over, 0.05)
 	gun_node.global_transform = Transform3D(gb, origin)
-	ik.tgt_r = origin + gb * rgl
-	ik.tgt_l = origin + gb * lgl
+	ik.tgt_r = origin + gb * wr
+	ik.tgt_l = origin + gb * wl
+	ik.hand_f_r = gb * rf
+	ik.hand_n_r = gb * rn
+	ik.hand_f_l = gb * lf
+	ik.hand_n_l = gb * ln
+	var pull := clampf(1.0 - rig.shot_t / 0.14, 0.0, 1.0)
+	var cr: Array = []
+	for i in 5:
+		var row: Array = []
+		for j in 3:
+			row.append(float(CURL_R[i][j]) + float(CURL_FIRE[i][j]) * pull)
+		cr.append(row)
+	ik.curl_r = cr
+	ik.curl_l = lcurl
+	ik.grip_r = 1.0
+	ik.grip_l = 1.0
 	var pe := float(hold["pe"])
 	ik.pole_r = -up + rt * pe
-	ik.pole_l = -up - rt * pe
+	ik.pole_l = -up - rt * pe * 0.6
 	ik.rmode = 5
 	ik.lmode = 5
 	return true

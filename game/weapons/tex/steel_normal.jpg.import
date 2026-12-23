@@ -1,0 +1,14 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+
+[deps]
+
+source_file="res://game/weapons/tex/steel_normal.jpg"
+
+[params]
+
+compress/mode=2
+compress/normal_map=1
+mipmaps/generate=true
