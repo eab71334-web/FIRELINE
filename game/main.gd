@@ -1972,12 +1972,23 @@ func _build_sounds() -> void:
 	sfx["skid"] = _synth_skid()
 	sfx["heli"] = _synth_heli()
 	sfx["reload"] = _synth_click(2)
+	sfx["reload_pistol"] = sfx["reload"]
+	sfx["reload_smg"] = sfx["reload"]
+	sfx["reload_rifle"] = sfx["reload"]
+	sfx["shell_insert"] = _synth_click(1)
+	sfx["pump"] = _synth_click(2)
+	sfx["dry"] = _synth_click(1)
 	sfx["door_open"] = _synth_door(false)
 	sfx["door_close"] = _synth_door(true)
 	sfx["radio"] = _synth_radio()
 	sfx["rain"] = _synth_rain()
 	for k in sfx.keys():
 		var f := _load_sound_file(String(k))
+		if f != null:
+			sfx[k] = f
+	# extras that only play once their file exists
+	for k in ["casing", "shell_drop", "impact", "draw"]:
+		var f := _load_sound_file(k)
 		if f != null:
 			sfx[k] = f
 	engine_snd = AudioStreamPlayer.new()
@@ -2159,6 +2170,12 @@ func _smoke(pos: Vector3, dir: Vector3, size: float, alpha: float) -> void:
 	_fx_add(mi, 0.7, size * 3.0, dir * 0.8 + Vector3(0, 0.5, 0), 0.0, m, alpha)
 
 
+func _reload_sound() -> void:
+	# the pump gun is loaded shell by shell, timed in _try_fire
+	if cur_weapon != 3:
+		_sfx3d("reload_" + String(WEAPON_FILES[cur_weapon]), player.position, -4.0)
+
+
 func _eject_case() -> void:
 	if cur_weapon < 1 or gun_node == null:
 		return
@@ -2168,6 +2185,9 @@ func _eject_case() -> void:
 	add_child(case)
 	case.global_transform = Transform3D(xf.basis.orthonormalized().scaled(Vector3.ONE * 1.3), xf * rig.mark("eject"))
 	var v := xf.basis.x * randf_range(1.3, 2.3) + Vector3(0, randf_range(1.4, 2.4), 0) + xf.basis.z * randf_range(0.2, 0.8)
+	var drop := "shell_drop" if cur_weapon == 3 else "casing"
+	var lands := Vector3(player.position.x, 0.0, player.position.z) + xf.basis.x
+	get_tree().create_timer(0.55).timeout.connect(func() -> void: _sfx3d(drop, lands, -10.0, randf_range(0.92, 1.08), 25.0))
 	_fx_add(case, 1.6, 0.0, v, 12.0, null, 1.0, Vector3(randf_range(-18, 18), randf_range(-18, 18), randf_range(-18, 18)), true)
 
 
@@ -3611,6 +3631,7 @@ func _set_weapon(i: int, show: bool = true) -> void:
 		if show:
 			aim_t = 3.0
 			prev_armed = false
+			_sfx3d("draw", player.position, -6.0, 1.0, 30.0)
 
 
 func _aim_point(rng: float) -> Vector3:
@@ -3652,10 +3673,18 @@ func _try_fire(delta: float) -> void:
 	if case_t > 0.0:
 		case_t -= delta
 		if case_t <= 0.0:
+			_sfx3d("pump", player.position, -3.0, 1.0, 60.0)
 			_eject_case()
 	if reloading:
 		aim_t = maxf(aim_t, 0.5)
+		var before := 1.0 - reload_t / float(WeaponRig.RELOAD_T[cur_weapon])
 		reload_t -= delta
+		var after := 1.0 - reload_t / float(WeaponRig.RELOAD_T[cur_weapon])
+		if cur_weapon == 3:
+			for k in 4:
+				var at := 0.22 + 0.2 * k
+				if before < at and after >= at:
+					_sfx3d("shell_insert", player.position, -5.0, randf_range(0.95, 1.05), 40.0)
 		if reload_t <= 0.0:
 			reloading = false
 			var need := int(MAG_SIZE[cur_weapon]) - ammo_mag[cur_weapon]
@@ -3681,7 +3710,9 @@ func _try_fire(delta: float) -> void:
 		if ammo_res[cur_weapon] > 0:
 			reloading = true
 			reload_t = float(WeaponRig.RELOAD_T[cur_weapon])
-			_sfx3d("reload", player.position, -4.0)
+			_reload_sound()
+		else:
+			_sfx3d("dry", player.position, -6.0, 1.0, 30.0)
 		fire_cd = 0.3
 		return
 
@@ -3731,7 +3762,7 @@ func _try_fire(delta: float) -> void:
 	if ammo_mag[cur_weapon] <= 0 and ammo_res[cur_weapon] > 0:
 		reloading = true
 		reload_t = float(WeaponRig.RELOAD_T[cur_weapon])
-		_sfx3d("reload", player.position, -4.0)
+		_reload_sound()
 
 
 func _bullet(from: Vector3, dir: Vector3, rng: float, dmg: float, vis_from: Vector3) -> void:
@@ -3771,6 +3802,8 @@ func _bullet(from: Vector3, dir: Vector3, rng: float, dmg: float, vis_from: Vect
 			_impact(end, normal, false)
 		else:
 			_impact(end, normal, false)
+			if cur_weapon != 3 or randf() < 0.25:
+				_sfx3d("impact", end, -8.0, randf_range(0.9, 1.1), 60.0)
 	_tracer(vis_from, end, cur_weapon, true)
 	if net != null and net.active:
 		net.send_srv("c_shot", {"from": vis_from, "to": end, "w": cur_weapon}, false)
