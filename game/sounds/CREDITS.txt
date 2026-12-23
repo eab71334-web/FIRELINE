@@ -1,2 +1,1 @@
 Sound effects generated with ElevenLabs (elevenlabs.io), free plan: non-commercial use only.
-Stand-ins derived from them: pistol, shell_insert, reload_*.
