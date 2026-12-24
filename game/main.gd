@@ -38,6 +38,10 @@ const WHEEL_R := 0.475
 
 const MAX_SPEED := 8.5
 const RUN_SPEED := 4.5
+# weapon handling, indexed by weapon (0 = fists): heavier guns move and turn slower
+const AIM_SPEED := [8.5, 4.8, 4.3, 3.4, 3.8]    # top speed with the gun up
+const FIRE_SPEED := [8.5, 2.8, 2.3, 1.5, 1.9]   # top speed while shooting
+const AIM_TURN := [14.0, 16.0, 14.0, 9.0, 11.0]  # how fast the body follows the camera
 const JUMP_V := 9.0
 const GRAVITY := 25.0
 const RADIUS := 110.0
@@ -518,6 +522,10 @@ var cam_pitch := 0.18
 var aim_pitch := 0.1
 var aim_blend := 0.0
 var recoil := 0.0
+var fire_slow_t := 0.0     # > 0 for a moment after each shot
+var fire_w := 0.0          # smoothed 0..1 "is shooting" weight
+var leg_off := 0.0         # hips turned towards the walking direction while aiming
+var backpedal := false
 var stick_id := -1
 var look_id := -1
 var jump_id := -1
@@ -2597,7 +2605,7 @@ func _update_player_ik(delta: float) -> void:
 		player_ik.lmode = 5
 	elif armed:
 		# the body squares up to where the camera aims
-		model.rotation.y = cam_yaw if fp_view else lerp_angle(model.rotation.y, cam_yaw, 1.0 - exp(-12.0 * delta))
+		model.rotation.y = cam_yaw if fp_view else lerp_angle(model.rotation.y, cam_yaw + leg_off, 1.0 - exp(-float(AIM_TURN[cur_weapon]) * delta))
 		var shoulder := player.position + Vector3(0, 1.4, 0)
 		var d := _aim_point(60.0) - shoulder
 		if d.length() > 1.0:
@@ -3727,7 +3735,7 @@ func _try_fire(delta: float) -> void:
 		var assist := _assist_target(origin, dir, rng, 0.1)
 		if assist != null:
 			dir = (assist.position + Vector3(0, 1.15, 0) - origin).normalized()
-	model.rotation.y = atan2(-dir.x, -dir.z)
+	model.rotation.y = atan2(-dir.x, -dir.z) + (leg_off if cur_weapon > 0 and not fp_view else 0.0)
 	aim_t = 3.0
 
 	if cur_weapon == 0:
@@ -3735,6 +3743,7 @@ func _try_fire(delta: float) -> void:
 		return
 
 	fire_anim_t = 0.3
+	fire_slow_t = maxf(float(w["rate"]) + 0.12, 0.35)
 	if _wx(cur_weapon, "fire") != "":
 		a_cur = ""
 	ammo_mag[cur_weapon] -= 1
@@ -4808,10 +4817,11 @@ func _input(event: InputEvent) -> void:
 			return
 		if event.index == stick_id:
 			stick_vec = (event.position - stick_origin).limit_length(RADIUS) / RADIUS
-		elif event.index == look_id:
-			cam_yaw -= event.relative.x * 0.005 * float(gset["sens"])
+		elif event.index == look_id or event.index == fire_id:
+			var fine := 0.72 if (aim_t > 0.0 and cur_weapon > 0 and not in_car) else 1.0
+			cam_yaw -= event.relative.x * 0.005 * float(gset["sens"]) * fine
 			if aim_t > 0.0 and cur_weapon > 0 and not in_car and not in_heli and not fp_view:
-				aim_pitch = clampf(aim_pitch + event.relative.y * 0.004 * float(gset["sens"]), -0.2, 0.7)
+				aim_pitch = clampf(aim_pitch + event.relative.y * 0.004 * float(gset["sens"]) * fine, -0.2, 0.7)
 			else:
 				cam_pitch = clampf(cam_pitch + event.relative.y * 0.004 * float(gset["sens"]), -0.9 if fp_view else -0.1, 0.9 if fp_view else 0.8)
 
@@ -4828,6 +4838,7 @@ func _physics_process(delta: float) -> void:
 	raise_t = maxf(raise_t - delta, 0.0)
 	phone_raise_t = maxf(phone_raise_t - delta, 0.0)
 	recoil = move_toward(recoil, 0.0, 0.6 * delta)
+	fire_slow_t = maxf(fire_slow_t - delta, 0.0)
 	police_called = maxf(police_called - delta, 0.0)
 
 	var armed_now := aim_t > 0.0 and cur_weapon > 0 and not in_car and not in_heli and not phone_open
@@ -4923,12 +4934,42 @@ func _walk(delta: float, input: Vector2) -> void:
 	var mag := minf(input.length(), 1.0)
 	var dir := Vector3(input.x, 0, input.y).rotated(Vector3.UP, cam_yaw)
 
+	var armed := aim_t > 0.0 and cur_weapon > 0 and not phone_open
+	# slows quickly when the shooting starts, picks up again gradually
+	var firing := fire_slow_t > 0.0 or reloading and fire_id != -1
+	fire_w = lerpf(fire_w, 1.0 if (armed and firing) else 0.0, 1.0 - exp(-(16.0 if firing else 3.5) * delta))
+	var top := MAX_SPEED
+	var move_rel := 0.0
+	if mag > 0.05:
+		move_rel = wrapf(atan2(-dir.x, -dir.z) - cam_yaw, -PI, PI)
+	if armed:
+		top = lerpf(float(AIM_SPEED[cur_weapon]), float(FIRE_SPEED[cur_weapon]), fire_w)
+		# side steps and backing away are slower than walking forward
+		top *= lerpf(1.0, 0.72, clampf((absf(move_rel) - 0.5) / 2.0, 0.0, 1.0))
+		if reloading:
+			top *= 0.85
+
 	var target := Vector3.ZERO
 	if mag > 0.05:
-		target = dir.normalized() * (MAX_SPEED * mag * mag)
+		target = dir.normalized() * (top * mag * mag)
 
 	var hv := Vector3(player.velocity.x, 0, player.velocity.z)
-	hv = hv.move_toward(target, 45.0 * delta)
+	# weight: ramp up slower than stopping
+	var rate := 22.0 if armed else 30.0
+	if target.length() < hv.length():
+		rate = 30.0 if armed else 42.0
+	hv = hv.move_toward(target, rate * delta)
+
+	# hips follow the steps while the chest stays on the target
+	var want_off := 0.0
+	backpedal = false
+	if armed and not fp_view and mag > 0.05 and hv.length() > 0.5:
+		var rel := move_rel
+		if absf(rel) > 1.85:
+			backpedal = true
+			rel = wrapf(rel - PI, -PI, PI)
+		want_off = clampf(rel, -1.0, 1.0)
+	leg_off = lerpf(leg_off, want_off, 1.0 - exp(-9.0 * delta))
 	player.velocity.x = hv.x
 	player.velocity.z = hv.z
 
@@ -4948,7 +4989,8 @@ func _walk(delta: float, input: Vector2) -> void:
 			step_t = 1.0
 			_sfx3d("step", player.position, -9.0 + clampf(speed, 0.0, 8.0) * 0.5, randf_range(0.85, 1.15), 40.0)
 	if aim_t > 0.0 or fp_view:
-		model.rotation.y = lerp_angle(model.rotation.y, cam_yaw, 1.0 - exp(-12.0 * delta))
+		var turn := float(AIM_TURN[cur_weapon])
+		model.rotation.y = lerp_angle(model.rotation.y, cam_yaw + leg_off, 1.0 - exp(-turn * delta))
 	elif target.length() > 0.1:
 		var want_yaw := atan2(-target.x, -target.z)
 		model.rotation.y = lerp_angle(model.rotation.y, want_yaw, 1.0 - exp(-14.0 * delta))
@@ -5212,6 +5254,8 @@ func _animate_glb(on_floor: bool) -> void:
 		anim_player.speed_scale = clampf(speed / 6.5, 0.8, 1.5)
 	else:
 		anim_player.speed_scale = 1.0
+	if backpedal and armed and walk:
+		anim_player.speed_scale = -anim_player.speed_scale
 
 
 # ---------------------------------------------------------------- profile / settings / menu
@@ -5462,7 +5506,7 @@ func net_local_state() -> Dictionary:
 		f |= 1
 	if in_car:
 		f |= 2
-	var d := {"p": player.position, "y": model.rotation.y, "f": f, "s": speed, "hp": hp, "w": cur_weapon}
+	var d := {"p": player.position, "y": (cam_yaw if aim_t > 0.0 and cur_weapon > 0 and not in_car else model.rotation.y), "f": f, "s": speed, "hp": hp, "w": cur_weapon}
 	if net != null and net.car_owner == net.my_id:
 		d["car"] = PackedFloat32Array([car.position.x, car.position.y, car.position.z, car.rotation.y, car_speed, car_steer])
 	return d
@@ -6356,13 +6400,13 @@ func _hold_pose(_delta: float) -> bool:
 		rig.reload_p = -1.0
 	# bladed stance for long guns; the chest rocks back with each shot
 	var blade := float(hold["blade"])
-	ik.torso_yaw = lerpf(ik.torso_yaw, blade, 0.2)
+	ik.torso_yaw = lerpf(ik.torso_yaw, blade - (0.0 if fp_view else leg_off), 0.3)
 	ik.torso_pitch = rig.rise * 0.22
 	var rsh := ik.joint_world(sk, ik.b_ur)
 	var lsh := ik.joint_world(sk, ik.b_ul)
 	var mid := (rsh + lsh) * 0.5
-	rsh = mid + (rsh - mid).rotated(Vector3.UP, blade)
-	lsh = mid + (lsh - mid).rotated(Vector3.UP, blade)
+	rsh = mid + (rsh - mid).rotated(Vector3.UP, ik.torso_yaw)
+	lsh = mid + (lsh - mid).rotated(Vector3.UP, ik.torso_yaw)
 	var rreach := ik.reach_world(sk, ik.b_ur, ik.b_fr, ik.b_hr) * 0.98
 	var lreach := ik.reach_world(sk, ik.b_ul, ik.b_fl, ik.b_hl) * 0.98
 	var off: Vector3 = hold["pos"]

@@ -11,10 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Godot 4.3 + export templates
+      - name: Install Godot 4.8 + export templates
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.3.0
+          version: 4.8.0
           use-dotnet: false
           include-templates: true
 

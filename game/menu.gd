@@ -1,14 +1,15 @@
 extends Node
-# menu.gd - ASHFALL main menu: white / blue theme, character, settings, LAN lobby
+# menu.gd - ASHFALL main menu: cinematic key art, character, settings, LAN lobby
 
 # ---- theme (matches the app icon) ----
-const ACC := Color(0.14, 0.50, 1.0)
-const ACC_BG := Color(0.14, 0.50, 1.0, 0.96)
-const ACC_EDGE := Color(1.0, 1.0, 1.0, 0.5)
-const ACC_SOFT := Color(0.50, 0.76, 1.0)
-const AMBER := Color(0.62, 0.88, 1.0)
-const PANEL_BG := Color(0.04, 0.06, 0.10)
-const BTN_BG := Color(0.07, 0.09, 0.14, 0.84)
+const ACC := Color(1.0, 0.48, 0.16)
+const ACC_BG := Color(0.96, 0.42, 0.12, 0.96)
+const ACC_EDGE := Color(1.0, 0.86, 0.62, 0.55)
+const ACC_SOFT := Color(1.0, 0.76, 0.48)
+const AMBER := Color(1.0, 0.82, 0.55)
+const PANEL_BG := Color(0.055, 0.035, 0.09)
+const BTN_BG := Color(0.10, 0.07, 0.15, 0.84)
+const UI := "res://game/ui/"
 
 const MT := {
 	"en": {"play": "PLAY", "resume": "RESUME", "multi": "MULTIPLAYER", "char": "CHARACTER", "set": "SETTINGS", "back": "BACK", "tag": "OPEN WORLD   |   LOS CITY", "name": "PLAYER NAME", "skin": "CHARACTER", "num": "YOUR PHONE NUMBER", "newnum": "NEW NUMBER", "pop": "POPULATION", "qual": "GRAPHICS / RESOLUTION", "fps": "FRAME RATE", "shadow": "SHADOWS", "police": "POLICE", "pvp": "PLAYER VS PLAYER", "lan": "OPEN TO FRIENDS (LAN)", "showfps": "SHOW FPS", "sens": "CAMERA SENSITIVITY", "vol": "VOLUME", "low": "LOW", "norm": "NORMAL", "high": "HIGH", "med": "MEDIUM", "off": "OFF", "on": "ON", "plow": "LOW", "pnorm": "NORMAL", "phigh": "HIGH", "games": "GAMES ON YOUR WI-FI", "none": "No games found.\nAsk your friend to start the game on the same Wi-Fi.", "join": "JOIN", "ip": "OR ENTER HIS IP ADDRESS", "yourip": "YOUR IP", "host": "Your game is open to friends on the same Wi-Fi", "hostoff": "Your game is private (turn on LAN in settings)", "conn": "Connecting...", "leave": "LEAVE GAME", "tip": "Cross-play: iPhone and Android on the same Wi-Fi.", "phone": "PHONE", "hint": "Name"},
@@ -22,7 +23,9 @@ var root: Control
 var fade: ColorRect
 var bar_t: ColorRect
 var bar_b: ColorRect
-var title: Label
+var title: TextureRect
+var art: TextureRect
+var head_font: Font
 var tagline: Label
 var card: Panel
 var card_av: Label
@@ -149,21 +152,21 @@ func _add_embers(vp: Vector2) -> void:
 	gtx.height = 32
 	var em := CPUParticles2D.new()
 	em.texture = gtx
-	em.amount = 70
+	em.amount = 45
 	em.lifetime = 8.0
 	em.preprocess = 8.0
 	em.emission_shape = CPUParticles2D.EMISSION_SHAPE_RECTANGLE
 	em.emission_rect_extents = Vector2(vp.x * 0.5, 8.0)
-	em.position = Vector2(vp.x * 0.5, -10.0)
-	em.direction = Vector2(-0.25, 1.0)
+	em.position = Vector2(vp.x * 0.5, vp.y + 10.0)
+	em.direction = Vector2(0.3, -1.0)
 	em.spread = 22.0
 	em.gravity = Vector2.ZERO
 	em.initial_velocity_min = 40.0
 	em.initial_velocity_max = 150.0
-	em.scale_amount_min = 0.25
-	em.scale_amount_max = 0.9
+	em.scale_amount_min = 0.12
+	em.scale_amount_max = 0.45
 	var ramp := Gradient.new()
-	ramp.colors = PackedColorArray([Color(0.75, 0.88, 1.0, 0.0), Color(0.9, 0.96, 1.0, 0.85), Color(0.45, 0.72, 1.0, 0.0)])
+	ramp.colors = PackedColorArray([Color(1.0, 0.75, 0.4, 0.0), Color(1.0, 0.68, 0.3, 0.8), Color(1.0, 0.3, 0.2, 0.0)])
 	ramp.offsets = PackedFloat32Array([0.0, 0.2, 1.0])
 	em.color_ramp = ramp
 	root.add_child(em)
@@ -175,7 +178,7 @@ func _panel(r: Rect2, alpha: float = 0.72) -> Panel:
 	p.size = r.size
 	var bgc := PANEL_BG
 	bgc.a = alpha
-	p.add_theme_stylebox_override("panel", _sb(bgc, Color(0.55, 0.78, 1.0, 0.25), 20, 2))
+	p.add_theme_stylebox_override("panel", _sb(bgc, Color(1.0, 0.7, 0.45, 0.28), 14, 2))
 	return p
 
 
@@ -216,6 +219,7 @@ func _dbg(t: String) -> void:
 
 func _safe_play() -> void:
 	root.visible = false
+	get_viewport().disable_3d = false
 	g.menu_active = false
 	g.cam_ease = 1.6
 	g.net_autostart = true
@@ -265,9 +269,25 @@ func setup() -> void:
 
 	var vp: Vector2 = g._vp()
 
-	# dark blue gradient on the left so the menu reads cleanly over the city
+	# cinematic key art behind everything, with a slow camera drift
+	art = TextureRect.new()
+	art.texture = load(UI + "keyart.jpg")
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.size = vp
+	art.pivot_offset = Vector2(vp.x * 0.68, vp.y * 0.55)
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(art)
+	var drift := create_tween().set_loops()
+	drift.tween_property(art, "scale", Vector2(1.07, 1.07), 14.0).set_trans(Tween.TRANS_SINE)
+	drift.tween_property(art, "scale", Vector2.ONE, 14.0).set_trans(Tween.TRANS_SINE)
+	head_font = load(UI + "Anton-Regular.ttf")
+	var hfb: Array[Font] = [sf]
+	head_font.fallbacks = hfb
+
+	# dark gradient on the left so the menu reads cleanly
 	var gr := Gradient.new()
-	gr.colors = PackedColorArray([Color(0.02, 0.03, 0.07, 0.88), Color(0.02, 0.06, 0.15, 0.45), Color(0.02, 0.03, 0.07, 0.0)])
+	gr.colors = PackedColorArray([Color(0.03, 0.01, 0.06, 0.86), Color(0.05, 0.02, 0.09, 0.45), Color(0.03, 0.01, 0.06, 0.0)])
 	gr.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
 	var gt := GradientTexture2D.new()
 	gt.gradient = gr
@@ -306,19 +326,22 @@ func setup() -> void:
 	bar_b.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(bar_b)
 
-	title = _lbl("ASHFALL", 128, Color(1, 1, 1))
-	title.position = Vector2(90, 70)
-	title.add_theme_color_override("font_outline_color", Color(0.0, 0.05, 0.16, 0.92))
-	title.add_theme_constant_override("outline_size", 12)
+	title = TextureRect.new()
+	title.texture = load(UI + "logo.png")
+	title.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	title.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	var tsz := title.texture.get_size()
+	title.size = Vector2(600, 600.0 * tsz.y / tsz.x)
+	title.position = Vector2(84, 96)
 	title.modulate.a = 0.0
 	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(title)
 	var breathe := create_tween().set_loops()
-	breathe.tween_property(title, "self_modulate", Color(0.9, 0.97, 1.2, 1.0), 2.2).set_trans(Tween.TRANS_SINE)
+	breathe.tween_property(title, "self_modulate", Color(1.12, 1.04, 0.95, 1.0), 2.2).set_trans(Tween.TRANS_SINE)
 	breathe.tween_property(title, "self_modulate", Color(1, 1, 1, 1), 2.2).set_trans(Tween.TRANS_SINE)
 	title_line = ColorRect.new()
 	title_line.color = ACC
-	title_line.position = Vector2(98, 204)
+	title_line.position = Vector2(98, title.position.y + title.size.y + 14.0)
 	title_line.size = Vector2(0, 4)
 	title_line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(title_line)
@@ -327,7 +350,7 @@ func setup() -> void:
 	ver_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(ver_lbl)
 	tagline = _lbl(_t("tag"), 26, ACC_SOFT)
-	tagline.position = Vector2(98, 218)
+	tagline.position = Vector2(98, title.position.y + title.size.y + 14.0 + 14.0)
 	tagline.modulate.a = 0.0
 	tagline.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(tagline)
@@ -383,28 +406,48 @@ func _build_card(vp: Vector2) -> void:
 	card.add_child(card_num)
 
 
+# flat list entry: big type, a warm bar slides under the touched item
+func _item(text: String, y: float, fs: int, h: float, primary: bool = false) -> Button:
+	var b := _btn(text, Vector2(540, h), false, fs)
+	b.get_child(0).free()
+	b.position = Vector2(90, y)
+	b.add_theme_font_override("font", head_font)
+	var gg := Gradient.new()
+	gg.colors = PackedColorArray([Color(1.0, 0.45, 0.12, 0.95), Color(0.93, 0.22, 0.30, 0.55), Color(0.9, 0.2, 0.35, 0.0)])
+	gg.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	var tex := GradientTexture2D.new()
+	tex.gradient = gg
+	tex.fill_to = Vector2(1, 0)
+	tex.width = 256
+	tex.height = 8
+	var hi := StyleBoxTexture.new()
+	hi.texture = tex
+	hi.content_margin_left = 30
+	hi.content_margin_right = 30
+	var clear := StyleBoxEmpty.new()
+	clear.content_margin_left = 30
+	clear.content_margin_right = 30
+	b.add_theme_stylebox_override("normal", hi if primary else clear)
+	b.add_theme_stylebox_override("hover", hi)
+	b.add_theme_stylebox_override("pressed", hi)
+	b.add_theme_color_override("font_color", Color.WHITE if primary else Color(1, 0.93, 0.87, 0.88))
+	b.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.6))
+	b.add_theme_constant_override("shadow_offset_y", 3)
+	return b
+
+
 func _build_main(vp: Vector2) -> void:
 	var s := _screen("main")
-	var x := 90.0
-	var y := vp.y * 0.42
-	b_play = _btn(_t("play"), Vector2(500, 92), true, 36)
-	b_play.position = Vector2(x, y)
+	var y := vp.y * 0.47
+	b_play = _item(_t("play"), y, 64, 104, true)
 	b_play.pressed.connect(_on_play)
 	s.add_child(b_play)
-	var bm := _btn(_t("multi"), Vector2(500, 82))
-	bm.position = Vector2(x, y + 106)
-	bm.pressed.connect(show_screen.bind("multi"))
-	s.add_child(bm)
-	var bc := _btn(_t("char"), Vector2(500, 82))
-	bc.position = Vector2(x, y + 202)
-	bc.pressed.connect(show_screen.bind("char"))
-	s.add_child(bc)
-	var bs := _btn(_t("set"), Vector2(500, 82))
-	bs.position = Vector2(x, y + 298)
-	bs.pressed.connect(show_screen.bind("set"))
-	s.add_child(bs)
-	b_leave = _btn(_t("leave"), Vector2(500, 70), false, 26)
-	b_leave.position = Vector2(x, y + 394)
+	var rows := [["multi", "multi"], ["char", "char"], ["set", "set"]]
+	for i in rows.size():
+		var b := _item(_t(rows[i][0]), y + 118 + 84 * i, 46, 80)
+		b.pressed.connect(show_screen.bind(rows[i][1]))
+		s.add_child(b)
+	b_leave = _item(_t("leave"), y + 372, 34, 62)
 	b_leave.pressed.connect(_on_leave)
 	s.add_child(b_leave)
 
@@ -612,7 +655,7 @@ func _intro() -> void:
 	tw.tween_property(bar_b, "position:y", vp.y - 70.0, 1.4).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tw.tween_property(fade, "color:a", 0.0, 2.6).set_delay(0.3)
 	await get_tree().create_timer(1.8).timeout
-	title.pivot_offset = Vector2(300, 60)
+	title.pivot_offset = title.size * 0.5
 	title.scale = Vector2(1.18, 1.18)
 	var t2 := create_tween().set_parallel(true)
 	t2.tween_property(title, "modulate:a", 1.0, 1.2)
@@ -632,6 +675,7 @@ func show_screen(n: String) -> void:
 	for k in scr.keys():
 		(scr[k] as Control).visible = (k == n)
 	g.menu_cam = 2 if n == "char" else 1
+	_show_art(n != "char")
 	title.visible = n == "main"
 	tagline.visible = n == "main"
 	title_line.visible = n == "main"
@@ -664,6 +708,12 @@ func show_screen(n: String) -> void:
 			tw.tween_property(c, "position:x", tx, 0.35).set_delay(0.04 * float(i)).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			tw.tween_property(c, "modulate:a", 1.0, 0.3).set_delay(0.04 * float(i))
 			i += 1
+
+
+# the 3D world is not drawn while the key art covers it (saves battery on phones)
+func _show_art(on: bool) -> void:
+	art.visible = on
+	get_viewport().disable_3d = on
 
 
 func refresh_profile() -> void:
@@ -708,6 +758,7 @@ func _begin() -> void:
 		g.net.set_scanning(false)
 	resumed = true
 	root.visible = false
+	_show_art(false)
 	g.menu_active = false
 	g.cam_ease = 1.6
 	g.apply_gset()

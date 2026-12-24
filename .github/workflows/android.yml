@@ -17,17 +17,17 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Godot 4.3 + export templates
+      - name: Install Godot 4.8 + export templates
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.3.0
+          version: 4.8.0
           use-dotnet: false
           include-templates: true
 
       - name: Install Android SDK
         uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools build-tools;34.0.0 platforms;android-34"
+          packages: "platform-tools build-tools;36.0.0 platforms;android-36"
 
       - name: Write Android export preset
         run: |
@@ -66,6 +66,10 @@ jobs:
 
           screen/immersive_mode=true
 
+          launcher_icons/main_192x192="res://game/ui/icon_192.png"
+          launcher_icons/adaptive_foreground_432x432="res://game/ui/icon_fg.png"
+          launcher_icons/adaptive_background_432x432="res://game/ui/icon_bg.png"
+
           permissions/internet=true
           permissions/access_network_state=true
           permissions/access_wifi_state=true
@@ -81,7 +85,7 @@ jobs:
 
           mkdir -p ~/.config/godot
 
-          cat > ~/.config/godot/editor_settings-4.3.tres <<EOT
+          cat > ~/.config/godot/editor_settings-4.8.tres <<EOT
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
