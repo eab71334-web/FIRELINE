@@ -11,15 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Use Xcode 26 (Godot 4.8 needs the iOS 26 SDK)
+      - name: Use Xcode 26 (Godot 4.9 needs the iOS 26 SDK)
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild -version
 
-      - name: Install Godot 4.8 + export templates
+      - name: Install Godot 4.9-dev1 + export templates
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.8.0
+          version: 4.9.0-dev.1
           use-dotnet: false
           include-templates: true
 

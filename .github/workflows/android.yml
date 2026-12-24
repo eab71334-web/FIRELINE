@@ -17,10 +17,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Install Godot 4.8 + export templates
+      - name: Install Godot 4.9-dev1 + export templates
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.8.0
+          version: 4.9.0-dev.1
           use-dotnet: false
           include-templates: true
 
@@ -85,7 +85,7 @@ jobs:
 
           mkdir -p ~/.config/godot
 
-          cat > ~/.config/godot/editor_settings-4.8.tres <<EOT
+          cat > ~/.config/godot/editor_settings-4.9.tres <<EOT
           [gd_resource type="EditorSettings" format=3]
 
           [resource]
