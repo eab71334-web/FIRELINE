@@ -38,6 +38,7 @@ const WHEEL_R := 0.475
 
 const MAX_SPEED := 8.5
 const RUN_SPEED := 4.5
+const ASPHALT := Color(0.42, 0.42, 0.44)
 # weapon handling, indexed by weapon (0 = fists): heavier guns move and turn slower
 const AIM_SPEED := [8.5, 4.8, 4.3, 3.4, 3.8]    # top speed with the gun up
 const FIRE_SPEED := [8.5, 2.8, 2.3, 1.5, 1.9]   # top speed while shooting
@@ -413,6 +414,7 @@ class ArmIK extends SkeletonModifier3D:
 
 
 class Ped extends CharacterBody3D:
+	var has_shadow := true
 	var nid := 0
 	var midx := -1
 	var puppet := false
@@ -666,6 +668,7 @@ var pant_mat: StandardMaterial3D
 var off_shirt: StandardMaterial3D
 var off_pants: StandardMaterial3D
 var ped_glbs: Array[String] = []
+var glb_keep := {}
 
 var sb_body: StyleBoxFlat
 var sb_bezel: StyleBoxFlat
@@ -729,7 +732,7 @@ var sky_mat: ProceduralSkyMaterial
 var ground_mat: StandardMaterial3D
 var rain: GPUParticles3D
 var rain_snd: AudioStreamPlayer
-var day_t := 0.45
+var day_t := 0.70      # start in the late afternoon
 var night_k := 0.0
 var rain_i := 0.0
 var rain_target := 0.0
@@ -738,6 +741,7 @@ var flash_t := 0.0
 var lamp_mat: StandardMaterial3D
 var lamp_pool_mat: StandardMaterial3D
 var bld_mats: Array[StandardMaterial3D] = []
+var city_glass: ShaderMaterial
 var bld_mat_k: Array[float] = []
 var mis_state := 0
 var mis_type := 0
@@ -1131,6 +1135,10 @@ func _init_assets() -> void:
 		var path := "res://game/peds/ped%d.glb" % i
 		if ResourceLoader.exists(path):
 			ped_glbs.append(path)
+	# load every model that can appear mid-fight now, not at the first gunshot
+	for path in ped_glbs + [OFFICER_GLB_PATH, POLICE_GLB_PATH]:
+		if ResourceLoader.exists(path):
+			glb_keep[path] = load(path)
 
 	# ---- شكل الهاتف (حواف سوداء رفيعة + إطار فضي + جزيرة) ----
 	sb_body = StyleBoxFlat.new()
@@ -1233,9 +1241,12 @@ func _collect_aabb(n: Node, xf: Transform3D, acc: Array) -> void:
 func _fit_glb(path: String, yaw: float, target: float, by_height: bool, ground: bool) -> Node3D:
 	if not ResourceLoader.exists(path):
 		return null
-	var scn := load(path) as PackedScene
+	var scn := glb_keep.get(path) as PackedScene
 	if scn == null:
-		return null
+		scn = load(path) as PackedScene
+		if scn == null:
+			return null
+		glb_keep[path] = scn   # stays in memory: no reload hitch when police or peds respawn
 	var inst := scn.instantiate() as Node3D
 	if inst == null:
 		return null
@@ -2224,10 +2235,10 @@ func _build_world() -> void:
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.tonemap_mode = Environment.TONE_MAPPER_ACES
 	e.adjustment_enabled = true
 	e.adjustment_contrast = 1.10
-	e.adjustment_saturation = 1.14
+	e.adjustment_saturation = 1.02
 	e.glow_enabled = true
 	e.glow_intensity = 0.45
 	e.glow_bloom = 0.02
@@ -2255,7 +2266,7 @@ func _build_world() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(600, 600)
 	gm.mesh = pm
-	ground_mat = _mat(Color(0.16, 0.16, 0.18))
+	ground_mat = CityBuilder.surface("asphalt", 5.0, ASPHALT)
 	gm.material_override = ground_mat
 	var gc := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
@@ -2271,43 +2282,16 @@ func _build_world() -> void:
 func _build_city() -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 7
-
-	var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
-	img.fill(Color(1, 1, 1))
-	for x in range(9, 23):
-		for y in range(7, 21):
-			img.set_pixel(x, y, Color(0.35, 0.45, 0.6))
-	var tex := ImageTexture.create_from_image(img)
-
-	var tints := [
-		Color(0.55, 0.5, 0.45), Color(0.4, 0.45, 0.5), Color(0.55, 0.38, 0.35),
-		Color(0.38, 0.48, 0.42), Color(0.45, 0.45, 0.48), Color(0.6, 0.55, 0.35)
-	]
-	var eimg := Image.create(32, 32, false, Image.FORMAT_RGBA8)
-	eimg.fill(Color(0, 0, 0))
-	for ex in range(9, 23):
-		for ey in range(7, 21):
-			eimg.set_pixel(ex, ey, Color(1.0, 0.82, 0.5))
-	var etex := ImageTexture.create_from_image(eimg)
-	var mats: Array[StandardMaterial3D] = []
-	for t in tints:
-		var m := _mat(t)
-		m.albedo_texture = tex
-		m.uv1_triplanar = true
-		m.uv1_scale = Vector3(0.25, 0.25, 0.25)
-		m.emission_enabled = true
-		m.emission = Color(1, 1, 1)
-		m.emission_texture = etex
-		m.emission_energy_multiplier = 0.0
+	var city := CityBuilder.new()
+	city.setup(self)
+	for m in city.facade_mats:
 		bld_mats.append(m)
 		bld_mat_k.append(randf_range(0.6, 1.3))
-		mats.append(m)
 
-	var walk_mat := _mat(Color(0.5, 0.5, 0.52))
 	for i in range(-3, 3):
 		for j in range(-3, 3):
 			var c := Vector3(i * BLOCK + BLOCK / 2.0, 0, j * BLOCK + BLOCK / 2.0)
-			_box(c + Vector3(0, 0.03, 0), Vector3(40, 0.06, 40), walk_mat, false)
+			city.sidewalk(c)
 			block_rects.append(Rect2(c.x - 20.0, c.z - 20.0, 40.0, 40.0))
 			for sx in [-10.0, 10.0]:
 				for sz in [-10.0, 10.0]:
@@ -2315,15 +2299,25 @@ func _build_city() -> void:
 						continue
 					var h := rng.randf_range(10.0, 45.0)
 					if rng.randf() < 0.25:
-						h = rng.randf_range(5.0, 10.0)
-					var bm: StandardMaterial3D = mats[rng.randi() % mats.size()]
-					_box(c + Vector3(sx, h / 2.0, sz), Vector3(17, h, 17), bm, true)
+						h = rng.randf_range(8.0, 12.0)
+					city.building(c + Vector3(sx, 0, sz), h)
+					var sb := StaticBody3D.new()
+					var cs := CollisionShape3D.new()
+					var bx := BoxShape3D.new()
+					bx.size = Vector3(17, h, 17)
+					cs.shape = bx
+					sb.position = c + Vector3(sx, h / 2.0, sz)
+					sb.add_child(cs)
+					add_child(sb)
 					bld_rects.append(Rect2(c.x + sx - 8.5, c.z + sz - 8.5, 17.0, 17.0))
+	city.commit()
+	city_glass = city.mats["glass"]
 
-	var line_mat := _mat(Color(0.95, 0.8, 0.2))
+	var line_mat := _mat(Color(0.72, 0.56, 0.16))
 	for k in range(-3, 4):
-		_box(Vector3(k * BLOCK, 0.02, 0), Vector3(0.3, 0.02, 340), line_mat, false)
-		_box(Vector3(0, 0.02, k * BLOCK), Vector3(340, 0.02, 0.3), line_mat, false)
+		for off in [-0.17, 0.17]:
+			_box(Vector3(k * BLOCK + off, 0.02, 0), Vector3(0.14, 0.02, 340), line_mat, false)
+			_box(Vector3(0, 0.02, k * BLOCK + off), Vector3(340, 0.02, 0.14), line_mat, false)
 
 	for ix in range(-3, 4):
 		for iz in range(-3, 4):
@@ -2373,7 +2367,7 @@ func _build_city() -> void:
 		zebra.set_instance_transform(zn, zlist[zn])
 	var zmi := MultiMeshInstance3D.new()
 	zmi.multimesh = zebra
-	zmi.material_override = _mat(Color(0.82, 0.82, 0.8))
+	zmi.material_override = _mat(Color(0.62, 0.62, 0.6))
 	zmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(zmi)
 
@@ -3063,6 +3057,17 @@ func _update_peds(delta: float) -> void:
 			p.b_ix = pick.x
 			p.b_iz = pick.y
 		_place_ped(p)
+		# far away people cost a full skinned mesh each: hide them, and skip shadows past 30 m
+		var far := p.position.distance_squared_to(cam.position)
+		p.visible = far < 85.0 * 85.0
+		if p.anim != null:
+			p.anim.active = p.visible
+		var near_shadow := far < 30.0 * 30.0
+		if near_shadow != p.has_shadow:
+			p.has_shadow = near_shadow
+			_cast_shadows(p, near_shadow)
+		if not p.visible:
+			continue
 		if p.anim != null:
 			if p.sabak:
 				_sabak_move(p, spd)
@@ -3080,6 +3085,13 @@ func _update_peds(delta: float) -> void:
 	if ped_spawn_t <= 0.0 and peds.size() < ped_count:
 		ped_spawn_t = 1.5
 		_spawn_ped()
+
+
+func _cast_shadows(n: Node, on: bool) -> void:
+	if n is GeometryInstance3D:
+		(n as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if on else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in n.get_children():
+		_cast_shadows(c, on)
 
 
 func _alarm(pos: Vector3, radius: float) -> void:
@@ -3533,7 +3545,7 @@ func _update_wanted(delta: float) -> void:
 		return
 	spawn_t -= delta
 	var cop_goal := stars + (1 if stars >= 4 else 0)
-	if _active_cops() < cop_goal and cops.size() < 8 and spawn_t <= 0.0:
+	if _active_cops() < cop_goal and cops.size() < 5 and spawn_t <= 0.0:
 		_spawn_cop()
 		spawn_t = 2.5 if stars < 3 else 1.8
 	var p3 := car.position if in_car else player.position
@@ -6186,7 +6198,7 @@ func _update_daynight(delta: float) -> void:
 	var dusk := clampf(1.0 - absf(sun_h) / 0.3, 0.0, 1.0)
 
 	var top := Color(0.01, 0.015, 0.05).lerp(Color(0.3, 0.5, 0.85), day)
-	var hor := Color(0.03, 0.04, 0.09).lerp(Color(0.65, 0.76, 0.9), day)
+	var hor := Color(0.03, 0.04, 0.09).lerp(Color(0.78, 0.74, 0.74), day)
 	hor = hor.lerp(Color(0.95, 0.5, 0.25), dusk * 0.55 * (1.0 - wet * 0.7))
 	var grey := _dim(Color(0.42, 0.45, 0.5), 0.15 + 0.85 * day)
 	top = top.lerp(grey, wet * 0.75)
@@ -6197,11 +6209,13 @@ func _update_daynight(delta: float) -> void:
 	sky_mat.ground_bottom_color = _dim(hor, 0.5)
 	world_env.fog_light_color = hor
 	world_env.fog_density = lerpf(0.0014, 0.005, wet)
-	world_env.ambient_light_energy = lerpf(0.2, 0.6, day) * (1.0 - 0.25 * wet)
+	world_env.ambient_light_energy = lerpf(0.55, 0.48, day) * (1.0 - 0.25 * wet)
+	world_env.ambient_light_color = Color(0.30, 0.36, 0.52)
+	world_env.ambient_light_sky_contribution = lerpf(0.15, 1.0, day)
 
-	var sun_c := Color(0.55, 0.65, 1.0).lerp(Color(1.0, 0.96, 0.9), day).lerp(Color(1.0, 0.65, 0.4), dusk * 0.6)
+	var sun_c := Color(0.55, 0.65, 1.0).lerp(Color(1.0, 0.87, 0.68), day).lerp(Color(1.0, 0.65, 0.4), dusk * 0.6)
 	sun_light.light_color = sun_c
-	sun_light.light_energy = lerpf(0.1, 0.8, day) * (1.0 - 0.55 * wet)
+	sun_light.light_energy = lerpf(0.08, 1.05, day) * (1.0 - 0.55 * wet)
 	sun_light.rotation_degrees = Vector3(-(18.0 + 52.0 * maxf(sun_h, 0.0)), 30.0 + (day_t - 0.5) * 170.0, 0.0)
 	if night_k > 0.4 or wet > 0.5:
 		sun_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
@@ -6220,6 +6234,8 @@ func _update_daynight(delta: float) -> void:
 	var lights := clampf(night_k + 0.4 * wet, 0.0, 1.0)
 	for i in bld_mats.size():
 		bld_mats[i].emission_energy_multiplier = lights * 1.1 * bld_mat_k[i]
+	if city_glass != null:
+		city_glass.set_shader_parameter("night", clampf(lights, 0.0, 1.0))
 	if lamp_mat != null:
 		lamp_mat.albedo_color = Color(0.25, 0.25, 0.27).lerp(Color(1.0, 0.86, 0.5), clampf(lights * 1.5, 0.0, 1.0))
 	if lamp_pool_mat != null:
@@ -6228,7 +6244,8 @@ func _update_daynight(delta: float) -> void:
 		car_head.visible = lights > 0.3
 	if ground_mat != null:
 		ground_mat.roughness = lerpf(0.95, 0.12, wet)
-		ground_mat.albedo_color = Color(0.16, 0.16, 0.18).darkened(wet * 0.3)
+		ground_mat.roughness_texture = null if wet > 0.3 else CityBuilder._tex("asphalt_r")
+		ground_mat.albedo_color = ASPHALT.darkened(wet * 0.3)
 
 	if rain != null:
 		rain.emitting = wet > 0.25
