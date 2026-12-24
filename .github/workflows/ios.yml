@@ -7,9 +7,14 @@ on:
 
 jobs:
   ios:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use Xcode 26 (Godot 4.8 needs the iOS 26 SDK)
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
 
       - name: Install Godot 4.8 + export templates
         uses: chickensoft-games/setup-godot@v2
