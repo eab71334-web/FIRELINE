@@ -103,7 +103,13 @@ const FLASH_SIZE := [0.0, 0.5, 0.55, 0.9, 0.65]
 const TRACER_COL := [Color.WHITE, Color(1.0, 0.85, 0.45), Color(1.0, 0.7, 0.3), Color(1.0, 0.9, 0.6), Color(1.0, 0.95, 0.7)]
 
 
+const Parkour := preload("res://game/parkour.gd")
+
+
 class ArmIK extends SkeletonModifier3D:
+	var feet_w := 0.0
+	var tgt_fr := Vector3.ZERO
+	var tgt_fl := Vector3.ZERO
 	var ok := false
 	var legs_ok := false
 	var b_ur := -1
@@ -251,6 +257,9 @@ class ArmIK extends SkeletonModifier3D:
 		if legs_ok and leg_w > 0.01:
 			_leg(sk, b_tr, b_cr, b_pr, phase, leg_w)
 			_leg(sk, b_tl, b_cl, b_pl, phase + PI, leg_w)
+		if legs_ok and feet_w > 0.01:
+			_arm_ik(sk, b_tr, b_cr, b_pr, tgt_fr, fwd + side * 0.3, feet_w)
+			_arm_ik(sk, b_tl, b_cl, b_pl, tgt_fl, fwd - side * 0.3, feet_w)
 		_head(sk)
 
 	func _frame(f: Vector3, n: Vector3) -> Basis:
@@ -535,6 +544,7 @@ var down_id := -1
 var stick_origin := Vector2.ZERO
 var stick_vec := Vector2.ZERO
 var want_jump := false
+var parkour := Parkour.new()
 var speed := 0.0
 var anim_t := 0.0
 var time := 0.0
@@ -2301,21 +2311,26 @@ func _build_city() -> void:
 			block_rects.append(Rect2(c.x - 20.0, c.z - 20.0, 40.0, 40.0))
 			for sx in [-10.0, 10.0]:
 				for sz in [-10.0, 10.0]:
-					if rng.randf() < 0.12:
+					var alley := i == 0 and j == 0   # the climbing alley keeps its walls
+					if rng.randf() < 0.12 and not alley:
 						continue
 					var h := rng.randf_range(10.0, 45.0)
 					if rng.randf() < 0.25:
 						h = rng.randf_range(8.0, 12.0)
+					if alley and sx > 0.0 and sz < 0.0:
+						h = 7.6
 					city.building(c + Vector3(sx, 0, sz), h)
+					var roof_y := CityBuilder.GROUND_H + maxf(3.2, roundf((h - CityBuilder.GROUND_H) / 3.2) * 3.2)
 					var sb := StaticBody3D.new()
 					var cs := CollisionShape3D.new()
 					var bx := BoxShape3D.new()
-					bx.size = Vector3(17, h, 17)
+					bx.size = Vector3(17, roof_y, 17)
 					cs.shape = bx
-					sb.position = c + Vector3(sx, h / 2.0, sz)
+					sb.position = c + Vector3(sx, roof_y / 2.0, sz)
 					sb.add_child(cs)
 					add_child(sb)
 					bld_rects.append(Rect2(c.x + sx - 8.5, c.z + sz - 8.5, 17.0, 17.0))
+	_build_alley(city)
 	city.commit()
 	city_glass = city.mats["glass"]
 	city_glass_t = city.mats["glass_t"]
@@ -2394,6 +2409,42 @@ func _build_marker() -> void:
 	dest_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	dest_marker.visible = false
 	add_child(dest_marker)
+
+
+# ---------------------------------------------------------------- climbing alley
+
+func _solid(city: CityBuilder, mat: String, c: Vector3, size: Vector3) -> void:
+	city.box(mat, c, size)
+	var sb := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bx := BoxShape3D.new()
+	bx.size = size
+	cs.shape = bx
+	sb.position = c
+	sb.add_child(cs)
+	add_child(sb)
+
+
+## The 3 m passage between the two buildings nearest the start point.
+func _build_alley(city: CityBuilder) -> void:
+	parkour.setup(self)
+	# high wall to climb
+	_solid(city, "brick2", Vector3(27.0, 1.1, 14.0), Vector3(3.0, 2.2, 0.36))
+	city.box("concrete", Vector3(27.0, 2.23, 14.0), Vector3(3.0, 0.08, 0.46))
+	# low barrier to jump over
+	_solid(city, "concrete", Vector3(27.0, 0.52, 18.5), Vector3(3.0, 1.04, 0.3))
+	# wooden crates: a step up
+	_solid(city, "wood", Vector3(26.1, 0.45, 23.4), Vector3(0.9, 0.9, 0.9))
+	_solid(city, "wood", Vector3(26.0, 0.3, 22.4), Vector3(0.6, 0.6, 0.6))
+	# ladder up the low building (its face is at x = 28.5)
+	var top := 7.6
+	for dz in [-0.3, 0.3]:
+		city.box("rust", Vector3(28.38, (top + 1.0) * 0.5, 21.0 + dz), Vector3(0.06, top + 1.0, 0.06))
+	var y := 0.35
+	while y < top:
+		city.box("rust", Vector3(28.38, y, 21.0), Vector3(0.05, 0.05, 0.62))
+		y += 0.3
+	parkour.ladders.append({"base": Vector3(28.4, 0.0, 21.0), "n": Vector3(-1, 0, 0), "top": top})
 
 
 # ---------------------------------------------------------------- player
@@ -2572,6 +2623,10 @@ func _fix_hold_scale() -> void:
 func _update_player_ik(delta: float) -> void:
 	if player_ik == null:
 		return
+	if parkour.active():
+		parkour.pose(player_ik)
+		return
+	player_ik.feet_w = 0.0
 	var armed := aim_t > 0.0 and cur_weapon > 0 and not in_car and not in_heli and not dead and not phone_open
 	var phone_hold := phone_open and not in_car and not in_heli and not dead
 	var yaw := model.rotation.y
@@ -4110,6 +4165,8 @@ func _draw_ui() -> void:
 		up_cap = "E-BRAKE"
 	elif in_heli:
 		up_cap = "UP"
+	elif parkour.ready_kind != "" or parkour.active():
+		up_cap = "CLIMB"
 	_btn(ui, _jump_center(), 70.0, jump_id != -1, up_kind, up_cap)
 
 	var use_heli := in_heli or (near_heli and not in_car and not near_car)
@@ -4907,10 +4964,13 @@ func _physics_process(delta: float) -> void:
 		if heli != null:
 			_fly(delta, Vector2.ZERO, false, false, false)
 
+	if in_car or in_heli:
+		parkour.cancel()
+		parkour.ready_kind = ""
 	_update_player_ik(delta)
 	_actors(delta)
 	_fix_hold_scale()
-	gun_node.visible = cur_weapon > 0 and not in_car and not in_heli and aim_t > 0.0 and not phone_open
+	gun_node.visible = cur_weapon > 0 and not in_car and not in_heli and aim_t > 0.0 and not phone_open and not parkour.active()
 	phone_node.visible = phone_open and not in_car and not in_heli and phone_t > 0.3
 
 	_update_punch(delta)
@@ -4950,6 +5010,19 @@ func _physics_process(delta: float) -> void:
 
 
 func _walk(delta: float, input: Vector2) -> void:
+	if dead:
+		parkour.cancel()
+	var face := Vector3(0, 0, -1).rotated(Vector3.UP, model.rotation.y)
+	if input.length() > 0.3:
+		face = Vector3(input.x, 0, input.y).rotated(Vector3.UP, cam_yaw).normalized()
+	if not parkour.active() and (want_jump or Input.is_action_just_pressed("ui_accept")):
+		parkour.try_start(face)
+	if parkour.active():
+		want_jump = false
+		parkour.step(delta)
+		_animate(delta, true)
+		return
+	parkour.scan(delta, face)
 	var mag := minf(input.length(), 1.0)
 	var dir := Vector3(input.x, 0, input.y).rotated(Vector3.UP, cam_yaw)
 

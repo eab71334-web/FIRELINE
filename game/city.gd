@@ -363,6 +363,8 @@ func _storefront(c: Vector3, base_key: String) -> void:
 		var n := Vector3(sin(yaw), 0, cos(yaw))
 		var t := Vector3(cos(yaw), 0, -sin(yaw))
 		var face := c + n * h
+		# nothing sticks out into the narrow climbing passage
+		var alley_side := (absf(face.x - 27.0) < 1.6 or absf(face.z - 27.0) < 1.6) and Vector2(face.x - 27.0, face.z - 27.0).length() < 20.0
 		var along := func(x: float, y: float, z: float) -> Vector3: return face + t * x + Vector3(0, y, 0) + n * z
 		var oriented := func(sx: float, sy: float, sz: float) -> Vector3:
 			return Vector3(sx, sy, sz) if side % 2 == 0 else Vector3(sz, sy, sx)
@@ -377,7 +379,7 @@ func _storefront(c: Vector3, base_key: String) -> void:
 			box("frame", along.call(x, 2.6, -0.2), oriented.call(3.2, 0.07, 0.1), false)
 			if rng.randf() < 0.3:
 				box("lit", along.call(x, 3.3, -0.22), oriented.call(2.6, 0.16, 0.05), false)
-			if rng.randf() < 0.45:
+			if rng.randf() < 0.45 and not alley_side:
 				var a: String = "a%d" % (rng.randi() % AWNINGS.size())
 				var half := 1.55
 				var p0: Vector3 = along.call(-half + x, 2.75, 0.95)
@@ -387,7 +389,7 @@ func _storefront(c: Vector3, base_key: String) -> void:
 				_quad(a, p0, p1, p2, p3)
 				_quad(a, p3, p2, p1, p0)
 				box(a, along.call(x, 2.64, 0.95), oriented.call(3.1, 0.22, 0.04), false)
-		if rng.randf() < 0.75:
+		if rng.randf() < 0.75 and not alley_side:
 			var sx := rng.randf_range(-3.0, 3.0)
 			box("frame", along.call(sx, 3.96, 0.14), oriented.call(5.0, 0.62, 0.08))
 			_sign(SHOPS[rng.randi() % SHOPS.size()], along.call(sx, 3.96, 0.2), yaw)
@@ -721,8 +723,9 @@ func sidewalk(c: Vector3) -> void:
 		for off in [-14.0, 0.0, 14.0]:
 			if rng.randf() < 0.6:
 				var q: Vector3 = c + out * 19.0 + t * (off + rng.randf_range(-1.5, 1.5))
-				box("concrete", q + Vector3(0, 0.14, 0), Vector3(1.3, 0.16, 1.3))
-				palm(q)
+				if q.distance_to(Vector3(27, 0, 8)) > 4.0:   # keep the alley mouth clear
+					box("concrete", q + Vector3(0, 0.14, 0), Vector3(1.3, 0.16, 1.3))
+					palm(q)
 		var p := c + out * 19.4 + t * rng.randf_range(-12.0, 12.0)
 		if rng.randf() < 0.5:   # hydrant
 			box("a0", p + Vector3(0, 0.38, 0), Vector3(0.3, 0.64, 0.3))
