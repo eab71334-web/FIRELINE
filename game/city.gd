@@ -109,7 +109,7 @@ void fragment() {
 	} else if (k.z <= dist + 0.001) {
 		if (shop && h.y < 2.8 && h.x > 0.4 && h.x < 3.6) {
 			vec2 item = floor(vec2(h.x * 4.0, h.y / 0.6));
-			col = 0.25 + 0.6 * vec3(hash(item), hash(item + 3.0), hash(item + 7.0));
+			col = mix(wall * 0.6, 0.15 + 0.5 * vec3(hash(item), hash(item + 3.0), hash(item + 7.0)), 0.4 * step(0.35, hash(item + 5.0)));
 			if (fract(h.y / 0.6) < 0.1) col = vec3(0.12);
 		} else if (!shop && h.y < 1.1 && abs(h.x - 1.6) < 1.0) {
 			col = vec3(0.16, 0.09, 0.07);
@@ -118,6 +118,11 @@ void fragment() {
 		}
 	} else {
 		col = wall * 0.75;
+		if (shop && h.y < 2.6 && h.z > 0.6) {
+			vec2 item = floor(vec2(h.z * 3.5, h.y / 0.55));
+			col = mix(wall * 0.55, 0.15 + 0.45 * vec3(hash(item + 11.0), hash(item + 13.0), hash(item + 17.0)), 0.35 * step(0.4, hash(item + 19.0)));
+			if (fract(h.y / 0.55) < 0.12) col = vec3(0.1);
+		}
 	}
 	col *= 1.0 - 0.45 * clamp(h.z / size.z, 0.0, 1.0);
 	// curtains and blinds in some flats
@@ -203,6 +208,48 @@ func _wall(n: String, tile: float, tint := Color.WHITE) -> ShaderMaterial:
 	return m
 
 
+# soft darkening where walls meet the pavement
+func _contact_shade() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, depth_draw_never;
+varying vec3 wpos;
+void vertex() { wpos = VERTEX; }
+void fragment() {
+	vec2 local = mod(wpos.xz, 54.0) - 27.0;
+	vec2 q = abs(abs(local) - 10.0) - 8.5;
+	float d = length(max(q, 0.0));
+	ALBEDO = vec3(0.0);
+	ALPHA = 0.55 * pow(1.0 - clamp(d / 1.3, 0.0, 1.0), 2.0);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+
+# cups, cans and paper blown against kerbs and walls
+func _litter(c: Vector3) -> void:
+	_layer = "d"
+	for i in 26:
+		var side := rng.randi() % 4
+		var yaw := side * PI * 0.5
+		var out := Vector3(sin(yaw), 0, cos(yaw))
+		var t := Vector3(cos(yaw), 0, -sin(yaw))
+		var edge := 18.75 if rng.randf() < 0.45 else 19.85
+		var p := c + out * (edge + rng.randf_range(-0.2, 0.2)) + t * rng.randf_range(-18.0, 18.0)
+		var a := rng.randf() * TAU
+		var u := Vector3(cos(a), 0, sin(a)) * rng.randf_range(0.07, 0.2)
+		var v := Vector3(-u.z, 0, u.x) * rng.randf_range(0.5, 0.9)
+		if rng.randf() < 0.75:
+			p.y = 0.075 + rng.randf() * 0.01
+			_quad("paper", p - u + v, p + u + v, p + u - v + Vector3(0, rng.randf() * 0.05, 0), p - u - v)
+		else:
+			box("a%d" % (rng.randi() % AWNINGS.size()) if rng.randf() < 0.5 else "metal", p + Vector3(0, 0.12, 0), Vector3(0.09, 0.13, 0.09))
+	_layer = ""
+
+
 func setup(h: Node3D) -> void:
 	host = h
 	rng.seed = 11
@@ -235,6 +282,9 @@ func setup(h: Node3D) -> void:
 	mats["p2"] = _wall("plaster2", 3.5, Color(0.90, 0.90, 0.86))
 	mats["p3"] = _wall("plaster2", 3.5, Color(0.62, 0.72, 0.70))
 	mats["tiles"] = _wall("tiles", 1.2, Color(0.62, 0.66, 0.62))
+	mats["ao"] = _contact_shade()
+	mats["paper"] = _plain(Color(0.62, 0.6, 0.55), 0.9)
+	mats["paper"].cull_mode = BaseMaterial3D.CULL_DISABLED
 	mats["lit"] = _plain(Color(0.9, 0.75, 0.5), 0.5)
 	mats["lit"].emission_enabled = true
 	mats["lit"].emission = Color(1.0, 0.72, 0.4)
@@ -558,6 +608,7 @@ func _storey_block(c: Vector3, w: float, style: int, wall: String, y0: float, y1
 
 
 func building(c: Vector3, height: float) -> void:
+	_quad("ao", c + Vector3(-9.9, 0.072, 9.9), c + Vector3(9.9, 0.072, 9.9), c + Vector3(9.9, 0.072, -9.9), c + Vector3(-9.9, 0.072, -9.9))
 	var style: int
 	if height > 30.0:
 		style = [3, 3, 2, 0][rng.randi() % 4]
@@ -658,6 +709,7 @@ func palm(at: Vector3) -> void:
 
 # street furniture along one block edge
 func sidewalk(c: Vector3) -> void:
+	_litter(c)
 	_quad("paving", c + Vector3(-20, 0.06, 20), c + Vector3(20, 0.06, 20), c + Vector3(20, 0.06, -20), c + Vector3(-20, 0.06, -20))
 	for s in [-1.0, 1.0]:
 		box("concrete", c + Vector3(0, 0.07, s * 20.15), Vector3(40.6, 0.14, 0.3))
@@ -693,7 +745,7 @@ func commit() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = mesh
 		mi.material_override = mats[parts[0]]
-		if parts[0] in ["paving", "roof", "glass", "glass_t"]:
+		if parts[0] in ["paving", "roof", "glass", "glass_t", "ao", "paper"]:
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		if parts[3] == "d":
 			mi.visibility_range_end = 95.0

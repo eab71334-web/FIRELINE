@@ -38,7 +38,6 @@ const WHEEL_R := 0.475
 
 const MAX_SPEED := 8.5
 const RUN_SPEED := 4.5
-const ASPHALT := Color(0.42, 0.42, 0.44)
 # weapon handling, indexed by weapon (0 = fists): heavier guns move and turn slower
 const AIM_SPEED := [8.5, 4.8, 4.3, 3.4, 3.8]    # top speed with the gun up
 const FIRE_SPEED := [8.5, 2.8, 2.3, 1.5, 1.9]   # top speed while shooting
@@ -728,8 +727,8 @@ var fire_spots: Array[Dictionary] = []
 var fire_mesh: SphereMesh
 var cam_shake := 0.0
 var world_env: Environment
-var sky_mat: ProceduralSkyMaterial
-var ground_mat: StandardMaterial3D
+var sky_mat: ShaderMaterial
+var ground_mat: ShaderMaterial
 var rain: GPUParticles3D
 var rain_snd: AudioStreamPlayer
 var day_t := 0.70      # start in the late afternoon
@@ -2231,15 +2230,18 @@ func _build_world() -> void:
 	var env := WorldEnvironment.new()
 	var e := Environment.new()
 	var sky := Sky.new()
-	sky_mat = ProceduralSkyMaterial.new()
+	sky_mat = ShaderMaterial.new()
+	sky_mat.shader = load("res://game/sky.gdshader")
+	sky.radiance_size = Sky.RADIANCE_SIZE_256
 	sky.sky_material = sky_mat
 	e.background_mode = Environment.BG_SKY
 	e.sky = sky
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	e.tonemap_mode = Environment.TONE_MAPPER_ACES
+	e.tonemap_mode = Environment.TONE_MAPPER_AGX
+	e.tonemap_exposure = 1.15
 	e.adjustment_enabled = true
-	e.adjustment_contrast = 1.10
-	e.adjustment_saturation = 1.02
+	e.adjustment_contrast = 1.14
+	e.adjustment_saturation = 1.18
 	e.glow_enabled = true
 	e.glow_intensity = 0.45
 	e.glow_bloom = 0.02
@@ -2269,7 +2271,11 @@ func _build_world() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(600, 600)
 	gm.mesh = pm
-	ground_mat = CityBuilder.surface("asphalt", 5.0, ASPHALT)
+	ground_mat = ShaderMaterial.new()
+	ground_mat.shader = load("res://game/road.gdshader")
+	ground_mat.set_shader_parameter("albedo_tex", CityBuilder._tex("asphalt_c"))
+	ground_mat.set_shader_parameter("normal_tex", CityBuilder._tex("asphalt_n"))
+	ground_mat.set_shader_parameter("rough_tex", CityBuilder._tex("asphalt_r"))
 	gm.material_override = ground_mat
 	var gc := CollisionShape3D.new()
 	var bs := BoxShape3D.new()
@@ -6204,14 +6210,15 @@ func _update_daynight(delta: float) -> void:
 	var grey := _dim(Color(0.42, 0.45, 0.5), 0.15 + 0.85 * day)
 	top = top.lerp(grey, wet * 0.75)
 	hor = hor.lerp(grey, wet * 0.75)
-	sky_mat.sky_top_color = top
-	sky_mat.sky_horizon_color = hor
-	sky_mat.ground_horizon_color = hor
-	sky_mat.ground_bottom_color = _dim(hor, 0.5)
+	sky_mat.set_shader_parameter("top", top)
+	sky_mat.set_shader_parameter("hor", hor)
+	sky_mat.set_shader_parameter("day", day)
+	world_env.tonemap_exposure = lerpf(1.75, 1.15, day)
+	sky_mat.set_shader_parameter("cover", lerpf(0.42, 0.85, wet))
 	world_env.fog_light_color = hor
 	world_env.fog_density = lerpf(0.0009, 0.005, wet)
-	world_env.ambient_light_energy = lerpf(0.95, 0.36, day) * (1.0 - 0.25 * wet)
-	world_env.ambient_light_color = Color(0.30, 0.36, 0.52)
+	world_env.ambient_light_energy = lerpf(2.6, 0.36, day) * (1.0 - 0.25 * wet)
+	world_env.ambient_light_color = Color(0.42, 0.46, 0.62)
 	world_env.ambient_light_sky_contribution = lerpf(0.15, 1.0, day)
 
 	var sun_c := Color(0.55, 0.65, 1.0).lerp(Color(1.0, 0.87, 0.68), day).lerp(Color(1.0, 0.65, 0.4), dusk * 0.6)
@@ -6245,9 +6252,7 @@ func _update_daynight(delta: float) -> void:
 	if car_head != null:
 		car_head.visible = lights > 0.3
 	if ground_mat != null:
-		ground_mat.roughness = lerpf(0.95, 0.12, wet)
-		ground_mat.roughness_texture = null if wet > 0.3 else CityBuilder._tex("asphalt_r")
-		ground_mat.albedo_color = ASPHALT.darkened(wet * 0.3)
+		ground_mat.set_shader_parameter("wet", wet)
 
 	if rain != null:
 		rain.emitting = wet > 0.25
