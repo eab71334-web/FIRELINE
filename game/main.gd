@@ -742,6 +742,7 @@ var lamp_mat: StandardMaterial3D
 var lamp_pool_mat: StandardMaterial3D
 var bld_mats: Array[StandardMaterial3D] = []
 var city_glass: ShaderMaterial
+var city_glass_t: ShaderMaterial
 var bld_mat_k: Array[float] = []
 var mis_state := 0
 var mis_type := 0
@@ -2259,6 +2260,8 @@ func _build_world() -> void:
 	sun_light = sun
 	sun.light_energy = 0.75
 	sun.directional_shadow_max_distance = 140.0
+	sun.directional_shadow_blend_splits = true
+	sun.shadow_blur = 1.2
 	add_child(sun)
 
 	var ground := StaticBody3D.new()
@@ -2284,9 +2287,6 @@ func _build_city() -> void:
 	rng.seed = 7
 	var city := CityBuilder.new()
 	city.setup(self)
-	for m in city.facade_mats:
-		bld_mats.append(m)
-		bld_mat_k.append(randf_range(0.6, 1.3))
 
 	for i in range(-3, 3):
 		for j in range(-3, 3):
@@ -2312,6 +2312,7 @@ func _build_city() -> void:
 					bld_rects.append(Rect2(c.x + sx - 8.5, c.z + sz - 8.5, 17.0, 17.0))
 	city.commit()
 	city_glass = city.mats["glass"]
+	city_glass_t = city.mats["glass_t"]
 
 	var line_mat := _mat(Color(0.72, 0.56, 0.16))
 	for k in range(-3, 4):
@@ -6197,8 +6198,8 @@ func _update_daynight(delta: float) -> void:
 	night_k = 1.0 - day
 	var dusk := clampf(1.0 - absf(sun_h) / 0.3, 0.0, 1.0)
 
-	var top := Color(0.01, 0.015, 0.05).lerp(Color(0.3, 0.5, 0.85), day)
-	var hor := Color(0.03, 0.04, 0.09).lerp(Color(0.78, 0.74, 0.74), day)
+	var top := Color(0.01, 0.015, 0.05).lerp(Color(0.2, 0.42, 0.82), day)
+	var hor := Color(0.03, 0.04, 0.09).lerp(Color(0.64, 0.72, 0.84), day)
 	hor = hor.lerp(Color(0.95, 0.5, 0.25), dusk * 0.55 * (1.0 - wet * 0.7))
 	var grey := _dim(Color(0.42, 0.45, 0.5), 0.15 + 0.85 * day)
 	top = top.lerp(grey, wet * 0.75)
@@ -6208,14 +6209,14 @@ func _update_daynight(delta: float) -> void:
 	sky_mat.ground_horizon_color = hor
 	sky_mat.ground_bottom_color = _dim(hor, 0.5)
 	world_env.fog_light_color = hor
-	world_env.fog_density = lerpf(0.0014, 0.005, wet)
-	world_env.ambient_light_energy = lerpf(0.55, 0.48, day) * (1.0 - 0.25 * wet)
+	world_env.fog_density = lerpf(0.0009, 0.005, wet)
+	world_env.ambient_light_energy = lerpf(0.95, 0.36, day) * (1.0 - 0.25 * wet)
 	world_env.ambient_light_color = Color(0.30, 0.36, 0.52)
 	world_env.ambient_light_sky_contribution = lerpf(0.15, 1.0, day)
 
 	var sun_c := Color(0.55, 0.65, 1.0).lerp(Color(1.0, 0.87, 0.68), day).lerp(Color(1.0, 0.65, 0.4), dusk * 0.6)
 	sun_light.light_color = sun_c
-	sun_light.light_energy = lerpf(0.08, 1.05, day) * (1.0 - 0.55 * wet)
+	sun_light.light_energy = lerpf(0.08, 1.45, day) * (1.0 - 0.55 * wet)
 	sun_light.rotation_degrees = Vector3(-(18.0 + 52.0 * maxf(sun_h, 0.0)), 30.0 + (day_t - 0.5) * 170.0, 0.0)
 	if night_k > 0.4 or wet > 0.5:
 		sun_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
@@ -6236,6 +6237,7 @@ func _update_daynight(delta: float) -> void:
 		bld_mats[i].emission_energy_multiplier = lights * 1.1 * bld_mat_k[i]
 	if city_glass != null:
 		city_glass.set_shader_parameter("night", clampf(lights, 0.0, 1.0))
+		city_glass_t.set_shader_parameter("night", clampf(lights, 0.0, 1.0))
 	if lamp_mat != null:
 		lamp_mat.albedo_color = Color(0.25, 0.25, 0.27).lerp(Color(1.0, 0.86, 0.5), clampf(lights * 1.5, 0.0, 1.0))
 	if lamp_pool_mat != null:
