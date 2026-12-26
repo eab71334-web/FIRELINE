@@ -765,6 +765,9 @@ var rain_target := 0.0
 var weather_t := 70.0
 var flash_t := 0.0
 var lamp_mat: StandardMaterial3D
+var lamp_spots: Array[Vector3] = []   # places that can receive a real warm light
+var warm_lights: Array[OmniLight3D] = []
+var warm_t := 0.0
 var lamp_pool_mat: StandardMaterial3D
 var bld_mats: Array[StandardMaterial3D] = []
 var city_glass: ShaderMaterial
@@ -2387,6 +2390,7 @@ func _build_city() -> void:
 				var lp := Vector3(li * BLOCK + corner, 0.0, lj * BLOCK + corner)
 				_box(lp + Vector3(0, 3.5, 0), Vector3(0.2, 7.0, 0.2), pole_mat, false)
 				_box(lp + Vector3(0, 7.1, 0), Vector3(0.8, 0.25, 0.8), lamp_mat, false)
+				lamp_spots.append(lp + Vector3(0, 6.6, 0))
 				var pool := MeshInstance3D.new()
 				pool.mesh = pool_mesh
 				pool.material_override = lamp_pool_mat
@@ -2466,6 +2470,105 @@ func _build_alley(city: CityBuilder) -> void:
 		city.box("rust", Vector3(28.38, y, 21.0), Vector3(0.05, 0.05, 0.62))
 		y += 0.3
 	parkour.ladders.append({"base": Vector3(28.4, 0.0, 21.0), "n": Vector3(-1, 0, 0), "top": top})
+	_dress_alley(city)
+
+
+## Painted walls, rubbish and warm doorway lamps in the passage.
+func _dress_alley(city: CityBuilder) -> void:
+	# solid painted ground floor on both sides of the passage
+	city.box("p2", Vector3(25.53, 1.85, 17.0), Vector3(0.06, 3.7, 16.9))
+	city.box("brick", Vector3(28.47, 1.85, 17.0), Vector3(0.06, 3.7, 16.9))
+	city.box("concrete", Vector3(25.57, 3.74, 17.0), Vector3(0.14, 0.12, 16.9))
+	city.box("concrete", Vector3(28.43, 3.74, 17.0), Vector3(0.14, 0.12, 16.9))
+	var paint: Array[StandardMaterial3D] = []
+	for i in 3:
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = load("res://game/tex/street/graf%d.png" % i)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.roughness = 0.75
+		paint.append(mat)
+	# x, z, width, which piece, facing
+	for g in [[25.57, 11.2, 4.4, 0, 1.0], [25.57, 17.4, 4.0, 1, 1.0], [25.57, 22.8, 3.8, 2, 1.0],
+			[28.43, 11.8, 4.0, 2, -1.0], [28.43, 16.6, 3.6, 0, -1.0]]:
+		var q := MeshInstance3D.new()
+		var qm := QuadMesh.new()
+		qm.size = Vector2(g[2], float(g[2]) * 0.5)
+		q.mesh = qm
+		q.material_override = paint[g[3]]
+		q.position = Vector3(g[0], 1.45, g[1])
+		q.rotation.y = PI * 0.5 * float(g[4])
+		q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(q)
+	# rubbish bags, bins and scraps along the walls
+	var bag := _mat(Color(0.035, 0.035, 0.04))
+	bag.roughness = 0.82
+	var bin := _mat(Color(0.1, 0.16, 0.14))
+	var lid := _mat(Color(0.06, 0.08, 0.08))
+	var ball := SphereMesh.new()
+	ball.radius = 0.5
+	ball.height = 1.0
+	ball.radial_segments = 10
+	ball.rings = 6
+	var rr := RandomNumberGenerator.new()
+	rr.seed = 218
+	for spot in [Vector2(25.95, 9.8), Vector2(28.05, 13.0), Vector2(25.95, 20.2)]:
+		for k in 3:
+			var mi := MeshInstance3D.new()
+			mi.mesh = ball
+			mi.material_override = bag
+			var sz := rr.randf_range(0.45, 0.7)
+			mi.scale = Vector3(sz, sz * rr.randf_range(0.7, 0.95), sz)
+			mi.position = Vector3(spot.x + rr.randf_range(-0.12, 0.12), sz * 0.36, spot.y + (k - 1) * 0.42)
+			mi.rotation = Vector3(rr.randf_range(-0.3, 0.3), rr.randf() * TAU, rr.randf_range(-0.3, 0.3))
+			add_child(mi)
+	for z in [15.6, 16.4]:
+		_box(Vector3(28.05, 0.55, z), Vector3(0.6, 1.1, 0.68), bin, false)
+		_box(Vector3(28.05, 1.13, z), Vector3(0.66, 0.08, 0.74), lid, false)
+	var scraps := [_mat(Color(0.75, 0.73, 0.66)), _mat(Color(0.45, 0.32, 0.18)), _mat(Color(0.6, 0.1, 0.08))]
+	for i in 90:
+		var x := rr.randf_range(25.7, 28.3)
+		if i % 3 != 0:
+			x = rr.randf_range(25.65, 26.1) if i % 2 == 0 else rr.randf_range(27.9, 28.35)
+		var sc := MeshInstance3D.new()
+		sc.mesh = _boxm(Vector3(rr.randf_range(0.07, 0.22), 0.008, rr.randf_range(0.05, 0.16)))
+		sc.material_override = scraps[rr.randi() % 3]
+		sc.position = Vector3(x, 0.17, rr.randf_range(8.6, 25.4))
+		sc.rotation.y = rr.randf() * TAU
+		add_child(sc)
+	# doorway lamps
+	var bulb := StandardMaterial3D.new()
+	bulb.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bulb.albedo_color = Color(1.0, 0.78, 0.45)
+	for l in [Vector3(25.66, 3.2, 14.6), Vector3(28.34, 3.2, 19.2), Vector3(25.66, 3.2, 24.6), Vector3(28.34, 3.2, 9.6)]:
+		_box(l, Vector3(0.16, 0.2, 0.3), bulb, false)
+		lamp_spots.append(l + Vector3(0.35 if l.x < 27.0 else -0.35, -0.15, 0))
+
+
+## Real warm light only where the player can see it: the few nearest lamps.
+func _update_warm_lights(night: float, delta: float) -> void:
+	if warm_lights.is_empty():
+		for i in 5:
+			var l := OmniLight3D.new()
+			l.light_color = Color(1.0, 0.68, 0.34)
+			l.omni_range = 12.0
+			l.omni_attenuation = 1.2
+			add_child(l)
+			warm_lights.append(l)
+	warm_t -= delta
+	if warm_t > 0.0:
+		return
+	warm_t = 0.4
+	var at := car.position if in_car else player.position
+	var near := lamp_spots.duplicate()
+	near.sort_custom(func(a: Vector3, b: Vector3) -> bool: return a.distance_squared_to(at) < b.distance_squared_to(at))
+	for i in warm_lights.size():
+		var l := warm_lights[i]
+		l.visible = night > 0.05 and i < near.size()
+		if l.visible:
+			l.position = near[i]
+			var doorway: bool = near[i].y < 4.0
+			l.omni_range = 8.0 if doorway else 13.0
+			l.light_energy = night * (1.3 if doorway else 2.6)
 
 
 # ---------------------------------------------------------------- player
@@ -6414,6 +6517,7 @@ func _update_daynight(delta: float) -> void:
 		lamp_mat.albedo_color = Color(0.25, 0.25, 0.27).lerp(Color(1.0, 0.86, 0.5), clampf(lights * 1.5, 0.0, 1.0))
 	if lamp_pool_mat != null:
 		lamp_pool_mat.albedo_color = Color(1.0, 0.8, 0.45, 0.28 * lights)
+	_update_warm_lights(clampf(lights * 1.5, 0.0, 1.0), delta)
 	if car_head != null:
 		car_head.visible = lights > 0.3
 	if ground_mat != null:
