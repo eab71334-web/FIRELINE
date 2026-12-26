@@ -104,6 +104,7 @@ const TRACER_COL := [Color.WHITE, Color(1.0, 0.85, 0.45), Color(1.0, 0.7, 0.3), 
 
 
 const Parkour := preload("res://game/parkour.gd")
+const PoliceFx := preload("res://game/police_fx.gd")
 
 
 class ArmIK extends SkeletonModifier3D:
@@ -476,6 +477,16 @@ class Cop extends CharacterBody3D:
 	var siren: AudioStreamPlayer3D
 	var mat_a: StandardMaterial3D
 	var mat_b: StandardMaterial3D
+	var doors: Array = []
+	var door_a := 0.0
+	var hinge_z := -0.5
+	var flash: Array = []
+	var park_t := -1.0
+	var park_from := 0.0
+	var park_to := 0.0
+	var park_v := 0.0
+	var park_dir := Vector3.ZERO
+	var smoke_t := 0.0
 
 
 class Officer extends Ped:
@@ -486,6 +497,9 @@ class Officer extends Ped:
 	var fire_t := 0.0
 	var aiming := false
 	var moving := false
+	var side := 1.0
+	var hold_t := 0.0
+	var out_t := 0.0
 
 
 class RemotePed extends Ped:
@@ -547,6 +561,7 @@ var want_jump := false
 var want_slide := false
 var pk_serial := -1
 var parkour := Parkour.new()
+var police := PoliceFx.new()
 var speed := 0.0
 var anim_t := 0.0
 var time := 0.0
@@ -2864,6 +2879,7 @@ func _build_car() -> void:
 
 
 func _make_cop() -> Cop:
+	police.setup(self)
 	var c := Cop.new()
 	var col := CollisionShape3D.new()
 	var bx := BoxShape3D.new()
@@ -2889,6 +2905,8 @@ func _make_cop() -> Cop:
 		c.siren.unit_size = 25.0
 		c.siren.volume_db = -4.0
 		c.add_child(c.siren)
+	if holder != null:
+		police.dress(c, holder)
 	return c
 
 
@@ -3231,12 +3249,16 @@ func _release_crew(c: Cop) -> void:
 	c.crew = 0
 	var f := -c.global_transform.basis.z
 	for i in n:
-		var side := -1.0 if i == 0 else 1.0
+		var side := -1.0 if i % 2 == 0 else 1.0
 		var o := _make_officer()
 		o.home = c
+		o.side = side
+		o.shoot_cd = randf_range(1.0, 1.7)
 		add_child(o)
-		o.position = c.position + c.global_transform.basis.x * 2.9 * side + f * 0.6 * float(i) + Vector3(0, 0.2, 0)
+		o.position = police.cover_point(c, side)
 		o.rotation.y = c.rotation.y
+		o.visible = false          # appears once the door has swung open
+		o.out_t = 0.3 + 0.15 * float(i)
 		officers.append(o)
 		c.outs.append(o)
 	_sfx3d("radio", c.position, -2.0, 1.0, 80.0)
@@ -3297,6 +3319,12 @@ func _update_officers(delta: float) -> void:
 				officers.remove_at(i)
 			continue
 
+		if o.out_t > 0.0:
+			o.out_t -= delta
+			if o.out_t <= 0.0:
+				o.visible = true
+			continue
+
 		var op := Vector2(o.position.x, o.position.z)
 		var d := op.distance_to(tp)
 		var goal := Vector2.ZERO
@@ -3327,7 +3355,17 @@ func _update_officers(delta: float) -> void:
 				has_goal = true
 		else:
 			o.leave_t = 0.0
-			if d > 11.0:
+			o.hold_t += delta
+			# hold behind the open door at first, push forward if it drags on
+			var covering := is_instance_valid(o.home) and not o.home.dead and o.hold_t < 7.0 and d < 26.0
+			if covering:
+				var cp2 := police.cover_point(o.home, o.side)
+				var cv := Vector2(cp2.x, cp2.z)
+				if op.distance_to(cv) > 0.5:
+					goal = cv
+					has_goal = true
+					spd = 3.0
+			elif d > 11.0:
 				goal = tp
 				has_goal = true
 			o.aiming = hostile and d < 36.0
@@ -3534,10 +3572,21 @@ func _update_cop(c: Cop, delta: float) -> void:
 		elif not chasing and c.siren.playing:
 			c.siren.stop()
 
+	police.update(c, delta, chasing)
+	if police.park_step(c, delta):
+		return
+
+	# arriving: swing in sideways, then everybody out
+	if chasing and c.crew > 0 and _stopped() and d < 25.0 and d > 10.0 and absf(c.speed) > 6.0 and c.park_t < 0.0 \
+			and _los(c.position + Vector3(0, 1.0, 0), tgt3 + Vector3(0, 1.0, 0), c.get_rid()):
+		police.begin_park(c)
+		return
 	if chasing and c.crew > 0 and _stopped() and d < 30.0 and absf(c.speed) < 3.0:
 		_release_crew(c)
 
-	var drive := chasing and c.crew > 0 and not (_stopped() and d < 30.0)
+	var drive := chasing and c.crew > 0 and not (_stopped() and d < 16.0)
+	if drive:
+		c.park_t = -1.0
 	var target_speed := 0.0
 	if not chasing:
 		c.leave_t += delta
