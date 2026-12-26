@@ -16,9 +16,143 @@ var ladder_dir := 1.0
 var ready_kind := ""               # what the jump button would do now
 var _scan_t := 0.0
 
+# ---- motion-captured clips (CC0, Quaternius) layered over the normal ones
+const LIB_PATH := "res://game/anims/parkour_anims.res"
+var lib: AnimationLibrary
+var has_clips := false
+var anim := ""                     # clip that overrides the normal animation
+var anim_speed := 1.0
+var anim_from := 0.0
+var serial := 0                    # bumps every time a new clip must restart
+var move := ""                     # "", "slide", "roll", "land", "hard"
+var move_t := 0.0
+var move_v := 0.0
+var air_t := 0.0
+var fall_v := 0.0
+var _root: PackedVector3Array
+
 
 func setup(main: Node3D) -> void:
 	m = main
+
+
+func attach(ap: AnimationPlayer, sk: Skeleton3D) -> void:
+	has_clips = false
+	anim = ""
+	move = ""
+	if sk == null or sk.find_bone("mixamorig_Hips") < 0 or not ResourceLoader.exists(LIB_PATH):
+		return
+	if ap.get_node_or_null(ap.root_node) == null or ap.get_node(ap.root_node).get_node_or_null("Armature/Skeleton3D") == null:
+		return
+	lib = load(LIB_PATH)
+	if ap.has_animation_library("pk"):
+		ap.remove_animation_library("pk")
+	ap.add_animation_library("pk", lib)
+	_root = lib.get_animation("ClimbUp_1m").get_meta("root")
+	has_clips = true
+
+
+func _clip(name: String, seconds := 0.0, from := 0.0) -> void:
+	if not has_clips:
+		return
+	var full := "pk/" + name
+	if anim != full:
+		anim = full
+		anim_from = from
+		serial += 1
+	anim_speed = 1.0 if seconds <= 0.0 else (lib.get_animation(name).length - from) / seconds
+
+
+func stop_moves() -> void:
+	move = ""
+	anim = ""
+	air_t = 0.0
+	fall_v = 0.0
+
+
+## Jumping, landing, rolling and sliding. Call once per physics step while on foot.
+func moves(delta: float, on_floor: bool, vy: float, hs: float) -> void:
+	if not has_clips:
+		return
+	if move != "":
+		move_t += delta
+	if not on_floor:
+		air_t += delta
+		fall_v = minf(fall_v, vy)
+		if air_t > 0.12:
+			move = ""
+			if vy > 0.0 and air_t < 0.6:
+				if hs > 4.0:
+					_clip("NinjaJump_Start", 0.6, 0.28)
+				else:
+					_clip("Jump_Start", 0.6, 0.35)
+			else:
+				_clip("NinjaJump_Idle" if hs > 4.0 else "Jump")
+		return
+	if air_t > 0.25:
+		if fall_v < -11.0 and hs > 1.0:
+			_begin("roll", maxf(hs, 5.0))
+		elif fall_v < -12.0:
+			_begin("hard", 0.0)
+		elif hs < 3.0:
+			_begin("land", hs)
+	air_t = 0.0
+	fall_v = 0.0
+	match move:
+		"roll":
+			_clip("Roll", 0.95)
+			if move_t > 0.95:
+				move = ""
+		"hard":
+			_clip("NinjaJump_Land", 0.85, 0.1)
+			if move_t > 0.85:
+				move = ""
+		"land":
+			_clip("Jump_Land", 0.5, 0.15)
+			if move_t > 0.3 or hs > 3.5:
+				move = ""
+		"slide":
+			if move_t < 0.4:
+				_clip("Slide_Start", 0.4, 0.15)
+			elif move_t < 0.95:
+				_clip("Slide")
+			else:
+				_clip("Slide_Exit", 0.35)
+			if move_t > 1.3:
+				move = ""
+	if move == "":
+		anim = ""
+
+
+func _begin(kind_: String, v: float) -> void:
+	move = kind_
+	move_t = 0.0
+	move_v = v
+
+
+func slide(hs: float) -> void:
+	if move == "" and kind == "" and has_clips and m.player.is_on_floor() and hs > 5.0:
+		_begin("slide", hs + 2.0)
+		m._sfx3d("step", m.player.position, -4.0, 0.6, 40.0)
+
+
+## Forced forward speed during a roll or slide, or -1.
+func forced_speed() -> float:
+	if move == "slide":
+		return lerpf(move_v, 3.0, clampf(move_t / 1.3, 0.0, 1.0))
+	if move == "roll":
+		return lerpf(move_v, 3.5, clampf(move_t / 0.95, 0.0, 1.0))
+	if move == "hard":
+		return 0.4
+	return -1.0
+
+
+func _root_at(u: float) -> Vector3:
+	var x := clampf(u, 0.0, 1.0) * float(_root.size() - 1)
+	var i := int(x)
+	if i >= _root.size() - 1:
+		return _root[-1]
+	return _root[i].lerp(_root[i + 1], x - i)
 
 
 func active() -> bool:
@@ -26,6 +160,8 @@ func active() -> bool:
 
 
 func cancel() -> void:
+	anim = ""
+	move = ""
 	if kind == "":
 		return
 	kind = ""
@@ -129,9 +265,11 @@ func try_start(fwd: Vector3) -> bool:
 		n = d["n"]
 		ledge = d["ledge"]
 		p1 = d["end"]
-		hang = Vector3(ledge.x, maxf(p0.y, ledge.y - 1.55), ledge.z) + n * 0.42
+		hang = Vector3(ledge.x, maxf(p0.y, ledge.y - 1.1), ledge.z) + n * 0.42
 		var h := ledge.y - p0.y
-		dur = 0.75 if kind == "vault" else 0.6 + h * 0.28
+		dur = 0.75 if kind == "vault" else (1.2 if h > 1.3 else 0.8)
+	move = ""
+	anim = ""
 	m.player_col.disabled = true
 	m.player.velocity = Vector3.ZERO
 	m.aim_t = 0.0
@@ -150,27 +288,28 @@ func step(delta: float) -> void:
 	var lean := 0.0
 	var y_before: float = m.player.position.y
 	if kind == "mantle":
-		if u < 0.28:
-			pos = p0.lerp(hang, _s(0.0, 0.28, u))
-			pos.y += sin(_s(0.0, 0.28, u) * PI) * 0.18
-		elif u < 0.74:
-			var k := _s(0.28, 0.74, u)
-			pos = hang
-			pos.y = lerpf(hang.y, ledge.y - 0.35, k)
-			lean = 0.18 * k
+		var split := 0.34 if ledge.y - p0.y > 1.3 else 0.12
+		if u < split:
+			var k := _s(0.0, split, u)
+			pos = p0.lerp(hang, k)
+			pos.y += sin(k * PI) * 0.12
+			_clip("NinjaJump_Start", dur * split, 0.3)
 		else:
-			var k := _s(0.74, 1.0, u)
-			var from := Vector3(hang.x, ledge.y - 0.35, hang.z)
-			pos = from.lerp(p1, k)
-			pos.y = lerpf(from.y, p1.y, _s(0.0, 0.6, k))
-			lean = lerpf(0.18, 0.0, k) + sin(k * PI) * 0.35
+			# the body follows the captured root motion of the climb
+			var k := (u - split) / (1.0 - split)
+			var r := _root_at(k) if has_clips else Vector3(0, _s(0.0, 0.6, k), _s(0.4, 1.0, k) * 1.676)
+			var fz := clampf(r.z / 1.676, 0.0, 1.0)
+			pos = hang.lerp(p1, fz)
+			pos.y = lerpf(hang.y, ledge.y, clampf(r.y, 0.0, 1.0))
+			_clip("ClimbUp_1m", dur * (1.0 - split))
 	elif kind == "vault":
 		var k := _s(0.0, 1.0, u)
 		pos = p0.lerp(p1, k)
 		var peak := ledge.y + 0.12
 		var base_y := lerpf(p0.y, p1.y, k)
 		pos.y = base_y + sin(u * PI) * maxf(peak - base_y, 0.3)
-		lean = sin(u * PI) * 0.45
+		lean = sin(u * PI) * 0.15
+		_clip("NinjaJump_Start", dur, 0.3)
 	else:  # ladder
 		var top := ledge.y
 		var up := ladder_dir > 0.0
@@ -198,7 +337,10 @@ func step(delta: float) -> void:
 	m.speed = 0.0
 	if u >= 1.0:
 		m.player.position = hang if (kind == "ladder" and ladder_dir < 0.0) else p1
+		var landed := kind
 		cancel()
+		if landed == "vault" or landed == "mantle":
+			air_t = 0.0
 
 
 ## Plants hands and feet. Called instead of the normal arm pose.
@@ -220,23 +362,21 @@ func pose(ik) -> void:
 	ik.head_yaw = 0.0
 	ik.head_pitch = 0.25
 	if kind == "mantle":
-		w = _s(0.02, 0.2, u) * (1.0 - _s(0.8, 0.95, u))
-		fw = _s(0.12, 0.3, u) * (1.0 - _s(0.7, 0.9, u))
+		var split := 0.34 if ledge.y - p0.y > 1.3 else 0.12
+		w = _s(0.02, split * 0.7, u) * (1.0 - _s(split + 0.25, split + 0.45, u))
+		fw = 0.0
 		var grab := ledge + Vector3(0, 0.04, 0) - n * 0.04
 		ik.tgt_r = grab + right * 0.26
 		ik.tgt_l = grab - right * 0.26
-		var wall := Vector3(ledge.x, pos.y, ledge.z) + n * 0.1
-		var k := _s(0.28, 0.74, u)
-		ik.tgt_fr = wall + right * 0.16 + Vector3(0, 0.45 + sin(k * PI * 2.0) * 0.2, 0)
-		ik.tgt_fl = wall - right * 0.16 + Vector3(0, 0.18 - sin(k * PI * 2.0) * 0.14, 0)
 	elif kind == "vault":
 		w = _s(0.05, 0.25, u) * (1.0 - _s(0.65, 0.85, u))
-		fw = sin(clampf((u - 0.15) / 0.7, 0.0, 1.0) * PI)
-		# one hand on the obstacle, legs swing over to the side
+		# one hand on the obstacle
 		ik.tgt_l = ledge - right * 0.3 + Vector3(0, 0.05, 0) - n * 0.15
 		ik.tgt_r = pos + right * 0.55 + Vector3(0, 1.25, 0)
-		ik.tgt_fr = pos + right * 0.55 + Vector3(0, 0.5, 0)
-		ik.tgt_fl = pos + right * 0.4 + Vector3(0, 0.3, 0) - fwd * 0.25
+		if not has_clips:
+			fw = sin(clampf((u - 0.15) / 0.7, 0.0, 1.0) * PI)
+			ik.tgt_fr = pos + right * 0.55 + Vector3(0, 0.5, 0)
+			ik.tgt_fl = pos + right * 0.4 + Vector3(0, 0.3, 0) - fwd * 0.25
 	else:
 		var climbing := pos.y < ledge.y - 0.85
 		w = 1.0 if climbing else 0.6
@@ -256,5 +396,5 @@ func pose(ik) -> void:
 	ik.pole_r = right * 0.8 + Vector3.DOWN - fwd * 0.3
 	ik.pole_l = -right * 0.8 + Vector3.DOWN - fwd * 0.3
 	ik.rw = w
-	ik.lw = w
+	ik.lw = w * (0.0 if kind == "vault" and ledge.y - p0.y < 0.7 else 1.0)
 	ik.feet_w = fw

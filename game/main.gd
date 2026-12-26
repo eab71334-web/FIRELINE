@@ -544,6 +544,8 @@ var down_id := -1
 var stick_origin := Vector2.ZERO
 var stick_vec := Vector2.ZERO
 var want_jump := false
+var want_slide := false
+var pk_serial := -1
 var parkour := Parkour.new()
 var speed := 0.0
 var anim_t := 0.0
@@ -935,6 +937,10 @@ void fragment() {
 
 func _vp() -> Vector2:
 	return get_viewport().get_visible_rect().size
+
+
+func _can_slide() -> bool:
+	return not in_car and not in_heli and not near_car and not near_heli and speed > 5.5 and parkour.has_clips
 
 
 func _jump_center() -> Vector2:
@@ -2527,6 +2533,7 @@ func _build_glb() -> void:
 		holder.add_child(anim_player)
 	if anim_player == null:
 		return
+	parkour.attach(anim_player, char_skeleton)
 	a_idle = _find_anim(anim_player, ["idle"])
 	a_walk = _find_anim(anim_player, ["walk"])
 	a_run = _find_anim(anim_player, ["run", "sprint", "jog"])
@@ -2627,6 +2634,8 @@ func _update_player_ik(delta: float) -> void:
 		parkour.pose(player_ik)
 		return
 	player_ik.feet_w = 0.0
+	if parkour.move != "":
+		aim_t = 0.0
 	var armed := aim_t > 0.0 and cur_weapon > 0 and not in_car and not in_heli and not dead and not phone_open
 	var phone_hold := phone_open and not in_car and not in_heli and not dead
 	var yaw := model.rotation.y
@@ -4168,6 +4177,8 @@ func _draw_ui() -> void:
 	elif parkour.ready_kind != "" or parkour.active():
 		up_cap = "CLIMB"
 	_btn(ui, _jump_center(), 70.0, jump_id != -1, up_kind, up_cap)
+	if _can_slide():
+		_btn(ui, _act_center(), 62.0, false, "down", "SLIDE")
 
 	var use_heli := in_heli or (near_heli and not in_car and not near_car)
 	if in_car or near_car or in_heli or near_heli:
@@ -4857,6 +4868,9 @@ func _input(event: InputEvent) -> void:
 				if p.distance_to(_wpn_center()) < 85.0:
 					_set_wheel(true)
 					return
+			if _can_slide() and p.distance_to(_act_center()) < 80.0:
+				want_slide = true
+				return
 			if p.distance_to(_jump_center()) < 100.0:
 				jump_id = event.index
 				if not in_car and not in_heli:
@@ -4964,7 +4978,7 @@ func _physics_process(delta: float) -> void:
 		if heli != null:
 			_fly(delta, Vector2.ZERO, false, false, false)
 
-	if in_car or in_heli:
+	if in_car or in_heli or dead or scene_kind != 0:
 		parkour.cancel()
 		parkour.ready_kind = ""
 	_update_player_ik(delta)
@@ -5023,6 +5037,9 @@ func _walk(delta: float, input: Vector2) -> void:
 		_animate(delta, true)
 		return
 	parkour.scan(delta, face)
+	if want_slide:
+		parkour.slide(speed)
+		want_slide = false
 	var mag := minf(input.length(), 1.0)
 	var dir := Vector3(input.x, 0, input.y).rotated(Vector3.UP, cam_yaw)
 
@@ -5062,6 +5079,12 @@ func _walk(delta: float, input: Vector2) -> void:
 			rel = wrapf(rel - PI, -PI, PI)
 		want_off = clampf(rel, -1.0, 1.0)
 	leg_off = lerpf(leg_off, want_off, 1.0 - exp(-9.0 * delta))
+	var forced := parkour.forced_speed()
+	if forced >= 0.0:
+		var f := Vector3(0, 0, -1).rotated(Vector3.UP, model.rotation.y)
+		hv = f * forced
+		target = hv
+		want_jump = false
 	player.velocity.x = hv.x
 	player.velocity.z = hv.z
 
@@ -5072,15 +5095,19 @@ func _walk(delta: float, input: Vector2) -> void:
 	else:
 		player.velocity.y -= GRAVITY * delta
 	want_jump = false
+	var vy_before := player.velocity.y
 	player.move_and_slide()
 
 	speed = hv.length()
+	parkour.moves(delta, player.is_on_floor(), vy_before, speed)
 	if speed > 0.8 and player.is_on_floor():
 		step_t -= delta * clampf(speed, 0.0, 8.0) / 1.8
 		if step_t <= 0.0:
 			step_t = 1.0
 			_sfx3d("step", player.position, -9.0 + clampf(speed, 0.0, 8.0) * 0.5, randf_range(0.85, 1.15), 40.0)
-	if aim_t > 0.0 or fp_view:
+	if forced >= 0.0:
+		pass
+	elif aim_t > 0.0 or fp_view:
 		var turn := float(AIM_TURN[cur_weapon])
 		model.rotation.y = lerp_angle(model.rotation.y, cam_yaw + leg_off, 1.0 - exp(-turn * delta))
 	elif target.length() > 0.1:
@@ -5290,6 +5317,15 @@ func _animate_glb(on_floor: bool) -> void:
 	var walk := speed > 0.5
 	var want := ""
 
+	if parkour.anim != "":
+		if pk_serial != parkour.serial:
+			pk_serial = parkour.serial
+			anim_player.play(parkour.anim, 0.12)
+			anim_player.seek(parkour.anim_from, true)
+		a_cur = parkour.anim
+		anim_player.speed_scale = parkour.anim_speed
+		return
+
 	if holding_phone:
 		if phone_raise_t > 0.0:
 			want = _wa(9, "raise")
@@ -5315,6 +5351,11 @@ func _animate_glb(on_floor: bool) -> void:
 			else:
 				want = _first([_wx(w, "aim"), _wx(w, "idle"), a_aim, a_idle])
 
+	# flat-out running uses the captured sprint
+	var sprinting := want == "" and parkour.has_clips and on_floor and speed > 6.2 and not armed and not holding_phone
+	if sprinting:
+		want = "pk/Sprint"
+
 	if want == "":
 		if not on_floor and a_jump != "":
 			want = a_jump
@@ -5338,6 +5379,8 @@ func _animate_glb(on_floor: bool) -> void:
 
 	if frozen:
 		anim_player.speed_scale = 0.0
+	elif a_cur == "pk/Sprint":
+		anim_player.speed_scale = clampf(speed / 7.5, 0.85, 1.25)
 	elif _is_punch_anim(a_cur):
 		anim_player.speed_scale = clampf(anim_player.current_animation_length / 0.38, 0.8, 3.0)
 	elif a_cur != "" and (a_cur == a_walk or a_cur == _wx(w, "walk") or a_cur == _wa(9, "walk")):
